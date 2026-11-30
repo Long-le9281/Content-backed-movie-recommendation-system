@@ -142,6 +142,29 @@ The merged CSV includes `movieId`, `userId`, `rating`, `primaryTitle`,
 `genres_imdb`, `grouped_tags`, and `numVotes`; `directors` and `writers` are
 joined as additional text features.
 
+## Interactive movie web
+
+`app.py` is a Streamlit UI that shows recommendations as a web of movies
+instead of a table. It reads only `recommender_data/movie_features.csv`
+(plus `ratings.csv` if you load a MovieLens user).
+
+```text
+streamlit run app.py
+```
+
+Pick liked movies in the sidebar (title search, a preset from `demo.py`, or a
+MovieLens user ID). The star in the middle is your profile vector: dashed links
+go to the movies you liked, solid links to the movies recommended from it.
+Click a movie to see its details and the TF-IDF terms it shares with each
+linked movie, then **Expand** to add its nearest neighbours (`neighbours()`),
+**Like** to add it to the profile, or **Remove** to prune it. Link thickness is
+the similarity score. Nodes are coloured by genre, and existing nodes keep
+their place as the web grows (**Tidy layout** re-arranges everything).
+Crew IDs have no names in the dataset, so shared directors and writers show as
+"same director" / "same writer". Stop words and numbers are left out of the
+explanations, but the model features are unchanged. The graph logic lives in
+`movie_web.py`, which `test_movie_web.py` tests without Streamlit.
+
 ## Held-out evaluation
 
 `evaluate.py` measures how well the recommender predicts movies a user

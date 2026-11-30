@@ -1,0 +1,245 @@
+"""Graph state for the interactive movie web, kept free of Streamlit so it can be tested.
+
+The web has one ``you`` node (the taste profile), the liked ``seed`` movies, the
+``rec`` movies recommended from the profile, and ``neighbour`` movies added by
+expanding a node. Edges are undirected and carry a similarity score.
+"""
+
+from __future__ import annotations
+
+import random
+from dataclasses import dataclass, field
+from typing import Any, Iterable
+
+import networkx as nx
+import pandas as pd
+
+
+YOU = "you"
+
+# Higher rank wins when a movie is added again under a different role, so a
+# liked movie never turns back into a plain neighbour.
+KIND_RANK = {"neighbour": 0, "rec": 1, "seed": 2, "you": 3}
+
+# IMDb lists genres alphabetically, so the first one is rarely the most telling.
+# A movie is coloured by the first genre in this order that it has.
+GENRE_COLOURS = {
+    "Animation": "#9467bd",
+    "Horror": "#d62728",
+    "Sci-Fi": "#2ca02c",
+    "Documentary": "#17becf",
+    "Romance": "#e377c2",
+    "Comedy": "#e7ba52",
+    "Crime": "#8c564b",
+    "Thriller": "#393b79",
+    "Fantasy": "#bcbd22",
+    "Action": "#e6550d",
+    "Adventure": "#fd8d3c",
+    "Mystery": "#6b6ecf",
+    "Drama": "#3182bd",
+}
+OTHER_COLOUR = "#9e9e9e"
+
+
+def edge_key(a: Any, b: Any) -> frozenset:
+    return frozenset((a, b))
+
+
+def colour_genre(genres: Any) -> tuple[str, str]:
+    """Return the genre a movie is coloured by and its colour."""
+    listed = [part.strip() for part in str(genres or "").split(",") if part.strip()]
+    for genre, colour in GENRE_COLOURS.items():
+        if genre in listed:
+            return genre, colour
+    return (listed[0] if listed else "Other"), OTHER_COLOUR
+
+
+def pretty_term(term: str) -> str:
+    """Make a TF-IDF term readable; crew IDs have no names in the dataset."""
+    if term.startswith("director_"):
+        return "same director"
+    if term.startswith("writer_"):
+        return "same writer"
+    return term
+
+
+def pretty_terms(terms: Iterable[str]) -> list[str]:
+    """Readable terms in order, each shown once."""
+    return list(dict.fromkeys(pretty_term(term) for term in terms))
+
+
+def movie_label(movies: pd.DataFrame, movie_id: Any) -> str:
+    """``Title (Year)`` for a movie in a catalog indexed by movieId."""
+    row = movies.loc[movie_id]
+    title = str(row["primaryTitle"])
+    year = pd.to_numeric(row.get("startYear"), errors="coerce")
+    return f"{title} ({int(year)})" if pd.notna(year) else title
+
+
+@dataclass
+class MovieWeb:
+    nodes: dict[Any, str] = field(default_factory=dict)
+    edges: dict[frozenset, float] = field(default_factory=dict)
+
+    def reset(self) -> None:
+        self.nodes.clear()
+        self.edges.clear()
+
+    def add_node(self, node: Any, kind: str) -> None:
+        current = self.nodes.get(node)
+        if current is None or KIND_RANK[kind] > KIND_RANK[current]:
+            self.nodes[node] = kind
+
+    def add_edge(self, a: Any, b: Any, score: float) -> None:
+        """Link two existing nodes, keeping the higher score if already linked."""
+        if a == b or a not in self.nodes or b not in self.nodes:
+            return
+        key = edge_key(a, b)
+        self.edges[key] = max(score, self.edges.get(key, score))
+
+    def links_of(self, node: Any) -> list[tuple[Any, float]]:
+        """Neighbouring nodes and edge scores, strongest first."""
+        links = [
+            (next(iter(key - {node})), score)
+            for key, score in self.edges.items()
+            if node in key
+        ]
+        return sorted(links, key=lambda link: link[1], reverse=True)
+
+    def remove_node(self, node: Any) -> None:
+        """Remove a node, its edges, and any node left with no edges."""
+        self.nodes.pop(node, None)
+        self.edges = {key: score for key, score in self.edges.items() if node not in key}
+        self._prune()
+
+    def _prune(self) -> None:
+        linked = set().union(*self.edges) if self.edges else set()
+        self.nodes = {
+            node: kind for node, kind in self.nodes.items() if node == YOU or node in linked
+        }
+        if set(self.nodes) == {YOU}:
+            self.nodes.clear()
+
+    def set_core(self, seeds: list[Any], recs: list[tuple[Any, float]]) -> None:
+        """Replace the profile, liked movies, and recommendation ring.
+
+        Movies expanded earlier stay in the web; old seeds and recommendations
+        that are still linked to something become plain neighbours.
+        """
+        self.edges = {key: score for key, score in self.edges.items() if YOU not in key}
+        for node, kind in self.nodes.items():
+            if kind in ("seed", "rec"):
+                self.nodes[node] = "neighbour"
+        if not seeds:
+            self._prune()
+            return
+        self.nodes[YOU] = "you"
+        for seed in seeds:
+            self.nodes[seed] = "seed"
+            self.add_edge(YOU, seed, 1.0)
+        for movie_id, score in recs:
+            self.add_node(movie_id, "rec")
+            self.add_edge(YOU, movie_id, score)
+        self._prune()
+
+    def element_ids(self) -> dict[str, Any]:
+        """Map Cytoscape element IDs back to node IDs and edge keys."""
+        ids: dict[str, Any] = {str(node): node for node in self.nodes}
+        ids.update({self._edge_id(key): key for key in self.edges})
+        return ids
+
+    @staticmethod
+    def _edge_id(key: frozenset) -> str:
+        return "~".join(sorted(str(node) for node in key))
+
+    def layout(
+        self, previous: dict[Any, tuple[float, float]] | None = None, seed: int = 7
+    ) -> dict[Any, tuple[float, float]]:
+        """Return node positions from a seeded spring layout.
+
+        Nodes that already have a position in ``previous`` stay where they
+        are, and new nodes start next to a node they link to, so the web does
+        not jump around when it grows. Without ``previous`` everything is laid
+        out from scratch.
+        """
+        if not self.nodes:
+            return {}
+        graph = nx.Graph()
+        graph.add_nodes_from(self.nodes)
+        for key, score in self.edges.items():
+            a, b = tuple(key)
+            graph.add_edge(a, b, weight=float(score))
+
+        previous = previous or {}
+        start = {node: previous[node] for node in self.nodes if node in previous}
+        fixed = list(start)
+        rng = random.Random(seed)
+        for node in self.nodes:
+            if node in start:
+                continue
+            anchor = next((other for other in graph.neighbors(node) if other in start), None)
+            x, y = start[anchor] if anchor is not None else (0.0, 0.0)
+            start[node] = (x + rng.uniform(-0.15, 0.15), y + rng.uniform(-0.15, 0.15))
+
+        if len(fixed) == len(self.nodes):
+            return start
+        positions = nx.spring_layout(
+            graph,
+            pos=start if fixed else None,
+            fixed=fixed or None,
+            weight="weight",
+            seed=seed,
+        )
+        return {node: (float(x), float(y)) for node, (x, y) in positions.items()}
+
+    def to_cytoscape(
+        self,
+        movies: pd.DataFrame,
+        positions: dict[Any, tuple[float, float]] | None = None,
+        selected: str | None = None,
+        scale: float = 450.0,
+    ) -> list[dict]:
+        """Build Cytoscape elements; ``movies`` is the catalog indexed by movieId.
+
+        ``positions`` come from :meth:`layout`; ``selected`` is the element ID
+        to show as selected, so the selection survives a redraw.
+        """
+        positions = positions or {}
+        elements = []
+        for node, kind in self.nodes.items():
+            if node == YOU:
+                data = {"id": YOU, "label": "You", "genre": "", "colour": "#222222"}
+            else:
+                genre, colour = colour_genre(movies.at[node, "genres_imdb"])
+                data = {
+                    "id": str(node),
+                    "label": movie_label(movies, node),
+                    "genre": genre,
+                    "colour": colour,
+                }
+            element = {"data": data, "classes": kind, "selected": data["id"] == selected}
+            if node in positions:
+                x, y = positions[node]
+                element["position"] = {"x": round(x * scale, 1), "y": round(y * scale, 1)}
+            elements.append(element)
+        for key, score in self.edges.items():
+            source, target = sorted(str(node) for node in key)
+            other = next(iter(key - {YOU}), None) if YOU in key else None
+            if other is None:
+                classes = "link"
+            else:
+                classes = "seed-link" if self.nodes.get(other) == "seed" else "rec-link"
+            edge_id = self._edge_id(key)
+            elements.append(
+                {
+                    "data": {
+                        "id": edge_id,
+                        "source": source,
+                        "target": target,
+                        "w": round(float(score), 4),
+                    },
+                    "classes": classes,
+                    "selected": edge_id == selected,
+                }
+            )
+        return elements

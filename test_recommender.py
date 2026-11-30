@@ -226,6 +226,67 @@ class ContentRecommenderTests(unittest.TestCase):
         self.assertTrue((terms["weight"] > 0).all())
         self.assertIn("director_nm_director_a", recommender.top_profile_terms(profile, k=50)["term"].tolist())
 
+    def test_neighbours_exclude_self_and_low_votes_and_include_ids(self) -> None:
+        recommender = ContentRecommender(data=self.data, min_votes=100)
+
+        neighbours = recommender.neighbours(1, k=10)
+
+        self.assertEqual(
+            neighbours.columns.tolist(),
+            ["movieId", "primaryTitle", "genres_imdb", "Similarity_Score"],
+        )
+        self.assertNotIn(1, neighbours["movieId"].tolist())
+        self.assertNotIn(6, neighbours["movieId"].tolist())
+        # Candidate shares genres, tag, director, and writer with The Shining.
+        self.assertEqual(neighbours.iloc[0]["movieId"], 5)
+        self.assertTrue(neighbours["Similarity_Score"].is_monotonic_decreasing)
+
+    def test_neighbours_reject_unknown_movie_id(self) -> None:
+        recommender = ContentRecommender(data=self.data)
+
+        with self.assertRaisesRegex(ValueError, "Movie ID 999 was not found"):
+            recommender.neighbours(999)
+
+    def test_explain_pair_lists_shared_terms_only(self) -> None:
+        recommender = ContentRecommender(data=self.data)
+
+        shared = recommender.explain_pair(1, 5)
+
+        self.assertIn("psychological", shared)
+        self.assertIn("director_nm_director_a", shared)
+        self.assertEqual(recommender.explain_pair(3, 4), [])
+
+    def test_explanations_skip_stop_words_and_numbers(self) -> None:
+        data = self.data.copy()
+        data.loc[data["movieId"].isin([1, 5]), "grouped_tags"] = "reference to the hotel, afi 100"
+        recommender = ContentRecommender(data=data)
+
+        shared = recommender.explain_pair(1, 5, k=20)
+
+        self.assertIn("hotel", shared)
+        self.assertIn("afi", shared)
+        for noise in ("reference", "to", "the", "100"):
+            self.assertNotIn(noise, shared)
+
+    def test_explain_match_uses_profile_terms(self) -> None:
+        recommender = ContentRecommender(data=self.data)
+        profile = recommender.build_profile_from_movie_ids([1, 4])
+
+        shared = recommender.explain_match(profile, 7, k=10)
+
+        self.assertIn("identity", shared)
+        self.assertIn("writer_nm_writer_d", shared)
+        self.assertNotIn("lighthouse", shared)
+
+    def test_movie_ids_for_titles_resolves_duplicates_and_years(self) -> None:
+        recommender = ContentRecommender(data=self.data)
+
+        movie_ids = recommender.movie_ids_for_titles(
+            ["The Lighthouse", "The Shining", "The Lighthouse (1937)", "The Shining"]
+        )
+
+        self.assertEqual(movie_ids, [2, 1, 3])
+
     def test_cli_ratings_file_shows_profile_and_recommendations(self) -> None:
         catalog = self.data.drop(columns=["userId", "rating"])
         with tempfile.TemporaryDirectory() as temporary_directory:

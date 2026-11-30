@@ -1,3 +1,6 @@
 pandas
 scipy
 scikit-learn
+streamlit
+st-cytoscape
+networkx
