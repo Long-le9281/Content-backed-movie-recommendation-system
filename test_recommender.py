@@ -233,13 +233,37 @@ class ContentRecommenderTests(unittest.TestCase):
 
         self.assertEqual(
             neighbours.columns.tolist(),
-            ["movieId", "primaryTitle", "genres_imdb", "Similarity_Score"],
+            ["movieId", "primaryTitle", "genres_imdb", "Similarity_Score", "Cosine_Similarity"],
         )
         self.assertNotIn(1, neighbours["movieId"].tolist())
         self.assertNotIn(6, neighbours["movieId"].tolist())
         # Candidate shares genres, tag, director, and writer with The Shining.
         self.assertEqual(neighbours.iloc[0]["movieId"], 5)
         self.assertTrue(neighbours["Similarity_Score"].is_monotonic_decreasing)
+
+    def test_similarities_are_plain_cosine(self) -> None:
+        recommender = ContentRecommender(data=self.data)
+        shining = recommender.movie_vector(1)
+
+        similarities = recommender.similarities(shining, [1, 5, 3])
+
+        self.assertAlmostEqual(similarities[0], 1.0)
+        self.assertGreater(similarities[1], similarities[2])
+        self.assertEqual(len(recommender.similarities(shining, [])), 0)
+
+    def test_neighbours_report_cosine_similarity_without_rating_blend(self) -> None:
+        data = self.data.assign(averageRating=[9.0, 2.0, 5.0, 8.0, 3.0, 6.0, 7.0])
+        recommender = ContentRecommender(data=data, min_votes=100)
+
+        neighbours = recommender.neighbours(1, k=3)
+
+        expected = recommender.similarities(
+            recommender.movie_vector(1), neighbours["movieId"].tolist()
+        )
+        np.testing.assert_allclose(neighbours["Cosine_Similarity"], expected)
+        self.assertTrue(neighbours["Cosine_Similarity"].between(0, 1).all())
+        # The ranking score includes the IMDb-rating blend, so it is lower.
+        self.assertTrue((neighbours["Similarity_Score"] < neighbours["Cosine_Similarity"]).all())
 
     def test_neighbours_reject_unknown_movie_id(self) -> None:
         recommender = ContentRecommender(data=self.data)

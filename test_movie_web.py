@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import unittest
 
 import pandas as pd
@@ -9,9 +10,11 @@ import pandas as pd
 from movie_web import (
     GENRE_COLOURS,
     OTHER_COLOUR,
+    PIXELS_PER_UNIT,
     YOU,
     MovieWeb,
     colour_genre,
+    distance,
     movie_label,
     pretty_terms,
 )
@@ -30,7 +33,7 @@ CATALOG = pd.DataFrame(
 def core_web() -> MovieWeb:
     """You -> seed 1, You -> rec 2, and an expanded neighbour 3 of 2."""
     web = MovieWeb()
-    web.set_core([1], [(2, 0.4)])
+    web.set_core([(1, 0.6)], [(2, 0.4)])
     web.add_node(3, "neighbour")
     web.add_edge(2, 3, 0.3)
     return web
@@ -68,14 +71,14 @@ class MovieWebTests(unittest.TestCase):
         web = core_web()
 
         self.assertEqual(web.nodes, {YOU: "you", 1: "seed", 2: "rec", 3: "neighbour"})
-        self.assertEqual(web.edges[frozenset((YOU, 1))], 1.0)
+        self.assertEqual(web.edges[frozenset((YOU, 1))], 0.6)
         self.assertEqual(web.edges[frozenset((YOU, 2))], 0.4)
         self.assertEqual(web.links_of(2), [(YOU, 0.4), (3, 0.3)])
 
     def test_new_core_keeps_expanded_movies_and_drops_orphans(self) -> None:
         web = core_web()
 
-        web.set_core([4], [(5, 0.35)])
+        web.set_core([(4, 0.7)], [(5, 0.35)])
 
         # Old seed 1 was only linked to You, so it goes; 2 and 3 stay linked.
         self.assertEqual(web.nodes, {2: "neighbour", 3: "neighbour", YOU: "you", 4: "seed", 5: "rec"})
@@ -83,7 +86,7 @@ class MovieWebTests(unittest.TestCase):
 
     def test_empty_core_clears_a_web_with_only_profile_links(self) -> None:
         web = MovieWeb()
-        web.set_core([1], [(2, 0.4)])
+        web.set_core([(1, 0.6)], [(2, 0.4)])
 
         web.set_core([], [])
 
@@ -98,7 +101,28 @@ class MovieWebTests(unittest.TestCase):
         self.assertEqual(set(web.nodes), {YOU, 1})
         self.assertEqual(set(web.edges), {frozenset((YOU, 1))})
 
-    def test_layout_keeps_existing_positions_and_places_new_nodes(self) -> None:
+    def test_layout_puts_each_movie_at_its_cosine_distance(self) -> None:
+        web = core_web()
+
+        positions = web.layout()
+
+        self.assertEqual(positions[YOU], (0.0, 0.0))
+        self.assertAlmostEqual(math.dist(positions[YOU], positions[1]), 0.4)
+        self.assertAlmostEqual(math.dist(positions[YOU], positions[2]), 0.6)
+        self.assertAlmostEqual(math.dist(positions[2], positions[3]), 0.7)
+
+    def test_single_liked_movie_sits_on_top_of_you(self) -> None:
+        web = MovieWeb()
+        # One liked movie: the profile is its own vector, so similarity is 1.
+        web.set_core([(1, 1.0)], [(2, 0.45), (3, 0.4)])
+
+        positions = web.layout()
+
+        self.assertEqual(positions[1], positions[YOU])
+        self.assertAlmostEqual(math.dist(positions[YOU], positions[2]), 0.55)
+        self.assertGreater(math.dist(positions[2], positions[3]), 0.1)
+
+    def test_layout_keeps_existing_positions_and_is_deterministic(self) -> None:
         web = core_web()
         first = web.layout()
         web.add_node(4, "neighbour")
@@ -108,9 +132,27 @@ class MovieWebTests(unittest.TestCase):
 
         self.assertEqual(set(second), set(web.nodes))
         for node, position in first.items():
-            self.assertAlmostEqual(second[node][0], position[0])
-            self.assertAlmostEqual(second[node][1], position[1])
+            self.assertEqual(second[node], position)
+        self.assertAlmostEqual(math.dist(second[3], second[4]), 0.8)
         self.assertEqual(web.layout(), web.layout())
+
+    def test_layout_places_a_disconnected_group_beside_the_web(self) -> None:
+        web = MovieWeb()
+        for node in (1, 2, 3, 4):
+            web.add_node(node, "neighbour")
+        web.add_edge(1, 2, 0.5)
+        web.add_edge(3, 4, 0.3)
+
+        positions = web.layout()
+
+        self.assertAlmostEqual(math.dist(positions[1], positions[2]), 0.5)
+        self.assertAlmostEqual(math.dist(positions[3], positions[4]), 0.7)
+        self.assertEqual(len(set(positions.values())), 4)
+
+    def test_distance_is_clamped_cosine_distance(self) -> None:
+        self.assertAlmostEqual(distance(0.25), 0.75)
+        self.assertEqual(distance(1.2), 0.0)
+        self.assertEqual(distance(-0.1), 1.0)
 
     def test_to_cytoscape_builds_nodes_edges_and_selection(self) -> None:
         web = core_web()
@@ -127,7 +169,11 @@ class MovieWebTests(unittest.TestCase):
         self.assertEqual(nodes["2"]["data"]["colour"], GENRE_COLOURS["Horror"])
         self.assertTrue(nodes["2"]["selected"])
         self.assertFalse(nodes["1"]["selected"])
-        self.assertIn("position", nodes["you"])
+        self.assertEqual(nodes["you"]["position"], {"x": 0.0, "y": 0.0})
+        seed_position = nodes["1"]["position"]
+        self.assertAlmostEqual(
+            math.hypot(seed_position["x"], seed_position["y"]), 0.4 * PIXELS_PER_UNIT, places=0
+        )
         self.assertEqual(edges["1~you"]["classes"], "seed-link")
         self.assertEqual(edges["2~you"]["classes"], "rec-link")
         self.assertEqual(edges["2~3"]["classes"], "link")

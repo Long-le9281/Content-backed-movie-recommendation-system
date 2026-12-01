@@ -2,20 +2,26 @@
 
 The web has one ``you`` node (the taste profile), the liked ``seed`` movies, the
 ``rec`` movies recommended from the profile, and ``neighbour`` movies added by
-expanding a node. Edges are undirected and carry a similarity score.
+expanding a node. Edges are undirected and carry a cosine similarity.
+
+On screen, a link's length is its cosine distance, 1 - similarity, times a
+fixed scale. The mapping is never rescaled to the movies currently shown, so a
+length means the same thing in every web: the same distance the KNN uses.
 """
 
 from __future__ import annotations
 
-import random
+import math
 from dataclasses import dataclass, field
 from typing import Any, Iterable
 
-import networkx as nx
 import pandas as pd
 
 
 YOU = "you"
+PIXELS_PER_UNIT = 600.0  # screen length of cosine distance 1.0
+_ANGLES = [2 * math.pi * step / 72 for step in range(72)]
+_ENOUGH_ROOM = 0.3  # clearance beyond this does not make a spot any better
 
 # Higher rank wins when a movie is added again under a different role, so a
 # liked movie never turns back into a plain neighbour.
@@ -43,6 +49,11 @@ OTHER_COLOUR = "#9e9e9e"
 
 def edge_key(a: Any, b: Any) -> frozenset:
     return frozenset((a, b))
+
+
+def distance(similarity: float) -> float:
+    """Cosine distance for a cosine similarity, clamped to [0, 1]."""
+    return 1.0 - min(max(float(similarity), 0.0), 1.0)
 
 
 def colour_genre(genres: Any) -> tuple[str, str]:
@@ -120,11 +131,14 @@ class MovieWeb:
         if set(self.nodes) == {YOU}:
             self.nodes.clear()
 
-    def set_core(self, seeds: list[Any], recs: list[tuple[Any, float]]) -> None:
+    def set_core(
+        self, seeds: list[tuple[Any, float]], recs: list[tuple[Any, float]]
+    ) -> None:
         """Replace the profile, liked movies, and recommendation ring.
 
-        Movies expanded earlier stay in the web; old seeds and recommendations
-        that are still linked to something become plain neighbours.
+        Both lists hold ``(movieId, cosine similarity to the profile)``. Movies
+        expanded earlier stay in the web; old seeds and recommendations that
+        are still linked to something become plain neighbours.
         """
         self.edges = {key: score for key, score in self.edges.items() if YOU not in key}
         for node, kind in self.nodes.items():
@@ -134,9 +148,9 @@ class MovieWeb:
             self._prune()
             return
         self.nodes[YOU] = "you"
-        for seed in seeds:
+        for seed, score in seeds:
             self.nodes[seed] = "seed"
-            self.add_edge(YOU, seed, 1.0)
+            self.add_edge(YOU, seed, score)
         for movie_id, score in recs:
             self.add_node(movie_id, "rec")
             self.add_edge(YOU, movie_id, score)
@@ -153,51 +167,74 @@ class MovieWeb:
         return "~".join(sorted(str(node) for node in key))
 
     def layout(
-        self, previous: dict[Any, tuple[float, float]] | None = None, seed: int = 7
+        self, previous: dict[Any, tuple[float, float]] | None = None
     ) -> dict[Any, tuple[float, float]]:
-        """Return node positions from a seeded spring layout.
+        """Return node positions, in units of cosine distance.
 
         Nodes that already have a position in ``previous`` stay where they
-        are, and new nodes start next to a node they link to, so the web does
-        not jump around when it grows. Without ``previous`` everything is laid
-        out from scratch.
+        are, so the web does not jump around as it grows. Each new node goes
+        exactly ``1 - similarity`` away from its most similar placed
+        neighbour, taking the strongest links first (a maximum spanning
+        tree). Its direction is the one that best matches its other links and
+        keeps it clear of other nodes. Those other links can only be
+        approximately the right length. Deterministic.
         """
-        if not self.nodes:
-            return {}
-        graph = nx.Graph()
-        graph.add_nodes_from(self.nodes)
+        positions = {node: previous[node] for node in self.nodes if node in (previous or {})}
+        while len(positions) < len(self.nodes):
+            link = self._strongest_link_out(positions)
+            if link is None:
+                node = YOU if YOU in self.nodes and YOU not in positions else next(
+                    node for node in self.nodes if node not in positions
+                )
+                right = max((x for x, _ in positions.values()), default=-1.0)
+                positions[node] = (right + 1.0, 0.0) if positions else (0.0, 0.0)
+                continue
+            anchor, node, score = link
+            positions[node] = self._best_spot(node, anchor, distance(score), positions)
+        return positions
+
+    def _strongest_link_out(self, positions: dict) -> tuple[Any, Any, float] | None:
+        """The highest-similarity edge from a placed node to an unplaced one."""
+        best = None
         for key, score in self.edges.items():
             a, b = tuple(key)
-            graph.add_edge(a, b, weight=float(score))
-
-        previous = previous or {}
-        start = {node: previous[node] for node in self.nodes if node in previous}
-        fixed = list(start)
-        rng = random.Random(seed)
-        for node in self.nodes:
-            if node in start:
+            if (a in positions) == (b in positions):
                 continue
-            anchor = next((other for other in graph.neighbors(node) if other in start), None)
-            x, y = start[anchor] if anchor is not None else (0.0, 0.0)
-            start[node] = (x + rng.uniform(-0.15, 0.15), y + rng.uniform(-0.15, 0.15))
+            anchor, node = (a, b) if a in positions else (b, a)
+            if best is None or score > best[2]:
+                best = (anchor, node, score)
+        return best
 
-        if len(fixed) == len(self.nodes):
-            return start
-        positions = nx.spring_layout(
-            graph,
-            pos=start if fixed else None,
-            fixed=fixed or None,
-            weight="weight",
-            seed=seed,
-        )
-        return {node: (float(x), float(y)) for node, (x, y) in positions.items()}
+    def _best_spot(
+        self, node: Any, anchor: Any, length: float, positions: dict
+    ) -> tuple[float, float]:
+        ax, ay = positions[anchor]
+        if length <= 1e-9:
+            return ax, ay
+        others = [
+            (positions[other], distance(score))
+            for other, score in self.links_of(node)
+            if other in positions and other != anchor
+        ]
+        best_spot, best_value = (ax + length, ay), -math.inf
+        for angle in _ANGLES:
+            spot = (ax + length * math.cos(angle), ay + length * math.sin(angle))
+            clearance = min(
+                (math.dist(spot, position) for other, position in positions.items() if other != anchor),
+                default=_ENOUGH_ROOM,
+            )
+            error = sum(abs(math.dist(spot, position) - target) for position, target in others)
+            value = min(clearance, _ENOUGH_ROOM) - error
+            if value > best_value + 1e-12:
+                best_spot, best_value = spot, value
+        return best_spot
 
     def to_cytoscape(
         self,
         movies: pd.DataFrame,
         positions: dict[Any, tuple[float, float]] | None = None,
         selected: str | None = None,
-        scale: float = 450.0,
+        scale: float = PIXELS_PER_UNIT,
     ) -> list[dict]:
         """Build Cytoscape elements; ``movies`` is the catalog indexed by movieId.
 

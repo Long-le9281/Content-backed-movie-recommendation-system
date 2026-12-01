@@ -57,6 +57,7 @@ STYLESHEET = [
             "text-margin-y": 3,
             "text-wrap": "wrap",
             "text-max-width": 110,
+            "z-index": 10,
         },
     },
     {"selector": "node.rec", "style": {"width": 26, "height": 26, "font-size": 11}},
@@ -80,12 +81,17 @@ STYLESHEET = [
             "background-color": "#ffb000",
             "font-size": 14,
             "font-weight": "bold",
+            # Below the movies, so a movie at distance 0 sits on top of the star,
+            # with the label above so it does not collide with the movie's label.
+            "z-index": 1,
+            "text-valign": "top",
+            "text-margin-y": -3,
         },
     },
     {
         "selector": "edge",
         "style": {
-            "width": "mapData(w, 0.1, 0.5, 1, 7)",
+            "width": "mapData(w, 0.1, 0.7, 1, 7)",
             "line-color": "#9aa5b1",
             "opacity": 0.55,
             "curve-style": "straight",
@@ -164,23 +170,28 @@ def sync_core(model: ContentRecommender, ring: int, min_score: float) -> None:
     if key == state.core_key:
         return
     state.core_key = key
+    seeds: list[tuple[Any, float]] = [(movie_id, 0.0) for movie_id in state.seeds]
     recs: list[tuple[Any, float]] = []
     if ids:
         try:
+            # Which movies to recommend uses the usual (IMDb-blended) ranking;
+            # how far they sit from you is plain cosine similarity.
             result = model.get_top_n_recommendations_for_movie_ids(
                 ids, ratings, n=ring, ignore_missing=True
             )
+            profile = model.build_profile_from_movie_ids(ids, ratings, ignore_missing=True)
         except ValueError as error:
             st.warning(f"Could not recommend from these movies: {error}")
-            result = pd.DataFrame(columns=["Similarity_Score"])
-        assert model.movie_data is not None
-        rec_ids = model.movie_data.loc[result.index, "movieId"]
-        recs = [
-            (int(movie_id), float(score))
-            for movie_id, score in zip(rec_ids, result["Similarity_Score"])
-            if score >= min_score
-        ]
-    state.movie_web.set_core(list(state.seeds), recs)
+        else:
+            assert model.movie_data is not None
+            rec_ids = [int(movie_id) for movie_id in model.movie_data.loc[result.index, "movieId"]]
+            recs = [
+                (movie_id, float(score))
+                for movie_id, score in zip(rec_ids, model.similarities(profile, rec_ids))
+                if score >= min_score
+            ]
+            seeds = list(zip(state.seeds, map(float, model.similarities(profile, state.seeds))))
+    state.movie_web.set_core(seeds, recs)
 
 
 def start_over(seeds: list[Any], history: dict | None = None, user_id: str | None = None) -> None:
@@ -221,7 +232,7 @@ def expand(model: ContentRecommender, movie_id: Any, k: int, min_score: float) -
         st.toast(str(error), icon="⚠️")
         return
     added = 0
-    for other, score in zip(result["movieId"], result["Similarity_Score"]):
+    for other, score in zip(result["movieId"], result["Cosine_Similarity"]):
         if score < min_score:
             continue
         added += int(other) not in state.movie_web.nodes
@@ -335,7 +346,7 @@ def sidebar(model: ContentRecommender, catalog: pd.DataFrame) -> tuple[int, int,
             0.6,
             0.1,
             0.05,
-            help="Similarity (cosine, blended with IMDb rating) a link needs to be drawn.",
+            help="Cosine similarity a link needs to be drawn.",
         )
         # min_votes is only read at query time, so the cached model needs no rebuild.
         model.min_votes = st.select_slider(
@@ -359,10 +370,17 @@ def show_movie(model, catalog, profile, movie_id, k, min_score) -> None:
     row = catalog.loc[movie_id]
     st.subheader(movie_label(catalog, movie_id))
     st.caption(f"{row['genres_imdb']} · {KIND_TEXT[kind]}")
-    rating, votes = row.get("averageRating"), row.get("numVotes")
+    rating = row.get("averageRating")
+    similarity = (
+        float(model.similarities(profile, [movie_id])[0]) if profile is not None else None
+    )
     left, right = st.columns(2)
     left.metric("IMDb rating", f"{rating:.1f}" if pd.notna(rating) else "–")
-    right.metric("IMDb votes", f"{int(votes):,}" if pd.notna(votes) else "–")
+    right.metric(
+        "Similarity to you",
+        f"{similarity:.2f}" if similarity is not None else "–",
+        help="Cosine similarity between your taste profile and this movie (1 = identical).",
+    )
     tconst = row.get("tconst")
     if isinstance(tconst, str) and tconst:
         st.markdown(f"[Open on IMDb ↗](https://www.imdb.com/title/{tconst}/)")
@@ -385,7 +403,7 @@ def show_movie(model, catalog, profile, movie_id, k, min_score) -> None:
     for other, score in web.links_of(movie_id)[:12]:
         if other == YOU:
             if kind == "seed":
-                st.markdown("**Your taste profile** · you liked this")
+                st.markdown(f"**Your taste profile** · {score:.2f} · you liked this")
             elif profile is not None:
                 st.markdown(
                     link_line("Your taste profile", score, model.explain_match(profile, movie_id))
@@ -402,7 +420,10 @@ def show_link(model, catalog, profile, key: frozenset) -> None:
         movie_id = next(iter(key - {YOU}))
         st.subheader(f"You ↔ {movie_label(catalog, movie_id)}")
         if state.movie_web.nodes.get(movie_id) == "seed":
-            st.write("One of the movies your taste profile is built from.")
+            st.write(
+                f"One of the movies your taste profile is built from "
+                f"(similarity {score:.2f})."
+            )
         elif profile is not None:
             st.markdown(
                 link_line("Shared with your profile", score, model.explain_match(profile, movie_id, k=8))
@@ -486,6 +507,8 @@ def main() -> None:
             height="650px",
             layout=LAYOUT,
             selection_type="single",
+            min_zoom=0.2,
+            max_zoom=3,
             key="movie_graph",
         )
         if value != state.last_value:
@@ -495,7 +518,7 @@ def main() -> None:
         movie_count = len(web.nodes) - (YOU in web.nodes)
         st.caption(
             f"{movie_count} movies · {len(web.edges)} links · "
-            "thicker links are more similar"
+            "link length = 1 − cosine similarity (shorter and thicker = more similar)"
             + (" · getting crowded: try Remove, Tidy layout or Reset" if movie_count > CROWDED_NODES else "")
         )
     with detail_col:

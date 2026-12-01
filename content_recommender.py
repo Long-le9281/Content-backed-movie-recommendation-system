@@ -7,9 +7,11 @@ import re
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pandas as pd
 from scipy.sparse import csr_matrix
 from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS, TfidfVectorizer
+from sklearn.metrics.pairwise import cosine_similarity
 from sklearn.neighbors import NearestNeighbors
 
 
@@ -329,23 +331,39 @@ class ContentRecommender:
         positions = self._resolve_title_positions(titles)
         return self.movie_data.iloc[positions]["movieId"].tolist()
 
+    def movie_vector(self, movie_id: Any) -> csr_matrix:
+        """Return the TF-IDF vector x_i of one movie."""
+        position = self._position_of(movie_id)
+        assert self.movie_feature_matrix is not None
+        return self.movie_feature_matrix[position]
+
+    def similarities(self, vector: csr_matrix, movie_ids: list[Any]) -> np.ndarray:
+        """Cosine similarity between one vector (a profile or x_i) and each movie.
+
+        This is 1 minus the KNN's cosine distance, with no IMDb-rating blend.
+        """
+        if not len(movie_ids):
+            return np.empty(0)
+        assert self.movie_feature_matrix is not None
+        positions = [self._position_of(movie_id) for movie_id in movie_ids]
+        return cosine_similarity(vector, self.movie_feature_matrix[positions]).ravel()
+
     def neighbours(self, movie_id: Any, k: int = 6) -> pd.DataFrame:
         """Return the ``k`` movies most similar to one movie.
 
         The movie's own vector x_i is used as the profile, so the same vote,
         title, and IMDb-rating rules as the recommendations apply. Columns are
-        movieId, primaryTitle, genres_imdb, and Similarity_Score.
+        movieId, primaryTitle, genres_imdb, Similarity_Score (the ranking
+        score), and Cosine_Similarity (plain content similarity).
         """
         if k < 1:
             raise ValueError("k must be at least 1.")
-        position = self._position_of(movie_id)
-        assert self.movie_feature_matrix is not None
+        vector = self.movie_vector(movie_id)
         assert self.movie_data is not None
-        result = self._recommend_from_profile(
-            self.movie_feature_matrix[position], {movie_id}, k
-        )
+        result = self._recommend_from_profile(vector, {movie_id}, k)
         # The result keeps movie_data's positional index, which maps back to movieId.
         result.insert(0, "movieId", self.movie_data.loc[result.index, "movieId"].to_numpy())
+        result["Cosine_Similarity"] = self.similarities(vector, result["movieId"].tolist())
         return result
 
     def _shared_terms(self, u: csr_matrix, v: csr_matrix, k: int) -> list[str]:
