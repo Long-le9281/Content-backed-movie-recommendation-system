@@ -37,7 +37,7 @@ from recommender_cli import (
 
 
 MAX_USER_SEEDS = 8
-CROWDED_NODES = 80
+CROWDED_NODES = 250
 KIND_TEXT = {
     "seed": "One of your liked movies",
     "rec": "Recommended from your profile",
@@ -57,6 +57,8 @@ STYLESHEET = [
             "text-margin-y": 3,
             "text-wrap": "wrap",
             "text-max-width": 110,
+            # Hide labels that would render tiny when zoomed out; zoom in to read them.
+            "min-zoomed-font-size": 8,
             "z-index": 10,
         },
     },
@@ -341,7 +343,13 @@ def sidebar(model: ContentRecommender, catalog: pd.DataFrame) -> tuple[int, int,
             )
 
         st.subheader("Web settings")
-        ring = st.slider("Recommendations around you", 3, 20, 8)
+        ring = st.slider(
+            "Recommendations around you",
+            3,
+            200,
+            8,
+            help="More than ~50 gets dense; zoom in to read the labels.",
+        )
         k = st.slider("Neighbours per expansion", 2, 12, 6)
         min_score = st.slider(
             "Minimum score",
@@ -489,7 +497,7 @@ def main() -> None:
             layout=LAYOUT,
             selection_type="single",
             min_zoom=0.2,
-            max_zoom=3,
+            max_zoom=5,
             key="movie_graph",
         )
         # Only a new click counts. An unchanged value may be stale (e.g. a movie

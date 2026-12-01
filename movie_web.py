@@ -239,7 +239,8 @@ class MovieWeb:
         not part of the elements: the component rebuilds the graph whenever
         its elements change and reports the selection baked into them, so
         including it would feed every click back in as a new one. Links are
-        not selectable, so clicking one does nothing.
+        not selectable, so clicking one does nothing. Nodes are not
+        grabbable, since moving one would break what its distances mean.
         """
         positions = positions or {}
         elements = []
@@ -254,7 +255,8 @@ class MovieWeb:
                     "genre": genre,
                     "colour": colour,
                 }
-            element = {"data": data, "classes": kind}
+            # Positions encode cosine distance, so nodes can't be dragged.
+            element = {"data": data, "classes": kind, "grabbable": False}
             if node in positions:
                 x, y = positions[node]
                 element["position"] = {"x": round(x * scale, 1), "y": round(y * scale, 1)}

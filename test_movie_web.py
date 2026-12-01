@@ -170,6 +170,7 @@ class MovieWebTests(unittest.TestCase):
         # Selection is never baked in (it would loop through the component).
         self.assertTrue(all("selected" not in element for element in elements))
         self.assertTrue(all(edge["selectable"] is False for edge in edges.values()))
+        self.assertTrue(all(node["grabbable"] is False for node in nodes.values()))
         self.assertEqual(nodes["you"]["position"], {"x": 0.0, "y": 0.0})
         seed_position = nodes["1"]["position"]
         self.assertAlmostEqual(

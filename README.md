@@ -159,7 +159,9 @@ Click a movie to see its details and the TF-IDF terms it shares with each
 linked movie, then **Expand** to add its nearest neighbours (`neighbours()`),
 **Like** to add it to the profile, or **Remove** to prune it. Nodes are
 coloured by genre, and existing nodes keep their place as the web grows
-(**Tidy layout** re-arranges everything).
+(**Tidy layout** re-arranges everything). Nodes can't be dragged, since their
+positions encode distance. The recommendation ring holds up to 200 movies;
+labels hide when zoomed out, so zoom in to read them.
 
 Link length is the cosine distance `1 - cosine similarity`, the same distance
 the KNN uses, at a fixed 600 px per unit. It is deliberately not min-max or
