@@ -103,7 +103,6 @@ STYLESHEET = [
     },
     {"selector": "edge.rec-link", "style": {"line-color": "#c8a24a"}},
     {"selector": "node:selected", "style": {"border-width": 4, "border-color": "#ff4b4b"}},
-    {"selector": "edge:selected", "style": {"opacity": 1}},
 ]
 
 st.set_page_config(page_title="Movie Web", page_icon="🎬", layout="wide")
@@ -414,26 +413,6 @@ def show_movie(model, catalog, profile, movie_id, k, min_score) -> None:
             )
 
 
-def show_link(model, catalog, profile, key: frozenset) -> None:
-    score = state.movie_web.edges[key]
-    if YOU in key:
-        movie_id = next(iter(key - {YOU}))
-        st.subheader(f"You ↔ {movie_label(catalog, movie_id)}")
-        if state.movie_web.nodes.get(movie_id) == "seed":
-            st.write(
-                f"One of the movies your taste profile is built from "
-                f"(similarity {score:.2f})."
-            )
-        elif profile is not None:
-            st.markdown(
-                link_line("Shared with your profile", score, model.explain_match(profile, movie_id, k=8))
-            )
-        return
-    a, b = sorted(key)
-    st.subheader(f"{movie_label(catalog, a)} ↔ {movie_label(catalog, b)}")
-    st.markdown(link_line("Shared features", score, model.explain_pair(a, b, k=8)))
-
-
 def show_profile(catalog: pd.DataFrame) -> None:
     st.subheader("Your taste profile")
     if state.user_id is not None:
@@ -446,9 +425,7 @@ def show_profile(catalog: pd.DataFrame) -> None:
 def details(model, catalog, profile, k, min_score) -> None:
     target = state.movie_web.element_ids().get(state.selected)
     if target is None:
-        st.caption("Click a movie or a link to see why it's in your web.")
-    elif isinstance(target, frozenset):
-        show_link(model, catalog, profile, target)
+        st.caption("Click a movie to see why it's in your web.")
     elif target == YOU:
         show_profile(catalog)
     else:
@@ -502,7 +479,7 @@ def main() -> None:
     graph_col, detail_col = st.columns([3, 2], gap="medium")
     with graph_col:
         value = cytoscape(
-            web.to_cytoscape(catalog, state.positions, state.selected),
+            web.to_cytoscape(catalog, state.positions),
             STYLESHEET,
             height="650px",
             layout=LAYOUT,
@@ -511,10 +488,14 @@ def main() -> None:
             max_zoom=3,
             key="movie_graph",
         )
+        # Only a new click counts. An unchanged value may be stale (e.g. a movie
+        # that was just removed), and an empty one (background click, or the
+        # graph redrawn after Expand) keeps the last clicked movie in the panel.
         if value != state.last_value:
             state.last_value = value
-            picked = (value or {}).get("nodes") or (value or {}).get("edges") or []
-            state.selected = picked[0] if picked else None
+            clicked = [node for node in (value or {}).get("nodes", []) if node in web.element_ids()]
+            if clicked:
+                state.selected = clicked[0]
         movie_count = len(web.nodes) - (YOU in web.nodes)
         st.caption(
             f"{movie_count} movies · {len(web.edges)} links · "

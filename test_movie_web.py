@@ -158,7 +158,7 @@ class MovieWebTests(unittest.TestCase):
         web = core_web()
         positions = web.layout()
 
-        elements = web.to_cytoscape(CATALOG, positions, selected="2")
+        elements = web.to_cytoscape(CATALOG, positions)
 
         nodes = {e["data"]["id"]: e for e in elements if "source" not in e["data"]}
         edges = {e["data"]["id"]: e for e in elements if "source" in e["data"]}
@@ -167,8 +167,9 @@ class MovieWebTests(unittest.TestCase):
         self.assertEqual(nodes["1"]["data"]["label"], "The Shining (1980)")
         self.assertEqual(nodes["3"]["data"]["label"], "Psycho")
         self.assertEqual(nodes["2"]["data"]["colour"], GENRE_COLOURS["Horror"])
-        self.assertTrue(nodes["2"]["selected"])
-        self.assertFalse(nodes["1"]["selected"])
+        # Selection is never baked in (it would loop through the component).
+        self.assertTrue(all("selected" not in element for element in elements))
+        self.assertTrue(all(edge["selectable"] is False for edge in edges.values()))
         self.assertEqual(nodes["you"]["position"], {"x": 0.0, "y": 0.0})
         seed_position = nodes["1"]["position"]
         self.assertAlmostEqual(
@@ -177,8 +178,7 @@ class MovieWebTests(unittest.TestCase):
         self.assertEqual(edges["1~you"]["classes"], "seed-link")
         self.assertEqual(edges["2~you"]["classes"], "rec-link")
         self.assertEqual(edges["2~3"]["classes"], "link")
-        self.assertEqual(web.element_ids()["2~3"], frozenset((2, 3)))
-        self.assertEqual(web.element_ids()["you"], YOU)
+        self.assertEqual(web.element_ids(), {"you": YOU, "1": 1, "2": 2, "3": 3})
 
 
 class HelperTests(unittest.TestCase):

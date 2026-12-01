@@ -157,9 +157,20 @@ MovieLens user ID). The star in the middle is your profile vector: dashed links
 go to the movies you liked, solid links to the movies recommended from it.
 Click a movie to see its details and the TF-IDF terms it shares with each
 linked movie, then **Expand** to add its nearest neighbours (`neighbours()`),
-**Like** to add it to the profile, or **Remove** to prune it. Link thickness is
-the similarity score. Nodes are coloured by genre, and existing nodes keep
-their place as the web grows (**Tidy layout** re-arranges everything).
+**Like** to add it to the profile, or **Remove** to prune it. Nodes are
+coloured by genre, and existing nodes keep their place as the web grows
+(**Tidy layout** re-arranges everything).
+
+Link length is the cosine distance `1 - cosine similarity`, the same distance
+the KNN uses, at a fixed 600 px per unit. It is deliberately not min-max or
+z-score rescaled to the movies on screen, because then a length would mean
+something different in every web. With one liked movie the profile is that
+movie's vector (similarity 1, distance 0), so it sits on top of the star. Each
+movie is placed exactly at its distance from its most similar linked node;
+when a movie has several links, the others are only approximately to scale.
+Lengths, thickness, the minimum-score slider and the "Similarity to you" stat
+all use plain cosine similarity. Which movies are recommended still uses the
+usual ranking, which blends in the IMDb rating.
 Crew IDs have no names in the dataset, so shared directors and writers show as
 "same director" / "same writer". Stop words and numbers are left out of the
 explanations, but the model features are unchanged. The graph logic lives in

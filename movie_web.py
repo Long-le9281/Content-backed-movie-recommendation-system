@@ -157,10 +157,8 @@ class MovieWeb:
         self._prune()
 
     def element_ids(self) -> dict[str, Any]:
-        """Map Cytoscape element IDs back to node IDs and edge keys."""
-        ids: dict[str, Any] = {str(node): node for node in self.nodes}
-        ids.update({self._edge_id(key): key for key in self.edges})
-        return ids
+        """Map Cytoscape node element IDs back to node IDs (links can't be clicked)."""
+        return {str(node): node for node in self.nodes}
 
     @staticmethod
     def _edge_id(key: frozenset) -> str:
@@ -233,13 +231,15 @@ class MovieWeb:
         self,
         movies: pd.DataFrame,
         positions: dict[Any, tuple[float, float]] | None = None,
-        selected: str | None = None,
         scale: float = PIXELS_PER_UNIT,
     ) -> list[dict]:
         """Build Cytoscape elements; ``movies`` is the catalog indexed by movieId.
 
-        ``positions`` come from :meth:`layout`; ``selected`` is the element ID
-        to show as selected, so the selection survives a redraw.
+        ``positions`` come from :meth:`layout`. The selection is deliberately
+        not part of the elements: the component rebuilds the graph whenever
+        its elements change and reports the selection baked into them, so
+        including it would feed every click back in as a new one. Links are
+        not selectable, so clicking one does nothing.
         """
         positions = positions or {}
         elements = []
@@ -254,7 +254,7 @@ class MovieWeb:
                     "genre": genre,
                     "colour": colour,
                 }
-            element = {"data": data, "classes": kind, "selected": data["id"] == selected}
+            element = {"data": data, "classes": kind}
             if node in positions:
                 x, y = positions[node]
                 element["position"] = {"x": round(x * scale, 1), "y": round(y * scale, 1)}
@@ -266,17 +266,16 @@ class MovieWeb:
                 classes = "link"
             else:
                 classes = "seed-link" if self.nodes.get(other) == "seed" else "rec-link"
-            edge_id = self._edge_id(key)
             elements.append(
                 {
                     "data": {
-                        "id": edge_id,
+                        "id": self._edge_id(key),
                         "source": source,
                         "target": target,
                         "w": round(float(score), 4),
                     },
                     "classes": classes,
-                    "selected": edge_id == selected,
+                    "selectable": False,
                 }
             )
         return elements
