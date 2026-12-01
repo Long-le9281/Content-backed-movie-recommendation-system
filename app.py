@@ -137,6 +137,7 @@ def init_state() -> None:
         "selected": None,  # Cytoscape element ID
         "last_value": None,  # last selection the graph component reported
         "core_key": None,
+        "top_recs": [],  # (movieId, ranking score, cosine), best first
     }
     for name, value in defaults.items():
         if name not in state:
@@ -177,6 +178,7 @@ def sync_core(model: ContentRecommender, ring: int, min_score: float) -> None:
     state.core_key = key
     seeds: list[tuple[Any, float]] = [(movie_id, 0.0) for movie_id in state.seeds]
     recs: list[tuple[Any, float]] = []
+    top_recs: list[tuple[Any, float, float]] = []  # (movieId, ranking score, cosine), best first
     if ids:
         try:
             # Which movies to recommend uses the usual (IMDb-blended) ranking;
@@ -190,12 +192,17 @@ def sync_core(model: ContentRecommender, ring: int, min_score: float) -> None:
         else:
             assert model.movie_data is not None
             rec_ids = [int(movie_id) for movie_id in model.movie_data.loc[result.index, "movieId"]]
-            recs = [
-                (movie_id, float(score))
-                for movie_id, score in zip(rec_ids, model.similarities(profile, rec_ids))
-                if score >= min_score
+            ranked = [
+                (movie_id, float(rank_score), float(cosine))
+                for movie_id, rank_score, cosine in zip(
+                    rec_ids, result["Similarity_Score"], model.similarities(profile, rec_ids)
+                )
+                if cosine >= min_score
             ]
+            recs = [(movie_id, cosine) for movie_id, _, cosine in ranked]
+            top_recs = ranked
             seeds = list(zip(state.seeds, map(float, model.similarities(profile, state.seeds))))
+    state.top_recs = top_recs
     state.movie_web.set_core(seeds, recs)
 
 
@@ -207,6 +214,7 @@ def start_over(seeds: list[Any], history: dict | None = None, user_id: str | Non
     state.positions = {}
     state.selected = None
     state.core_key = None
+    state.top_recs = []
 
 
 # --- button callbacks (run before the script, so the page shows the result) ---
@@ -444,6 +452,28 @@ def details(model, catalog, profile, k, min_score) -> None:
         show_movie(model, catalog, profile, target, k, min_score)
 
 
+def top_recommendations(catalog: pd.DataFrame) -> None:
+    with st.expander("📊 Top 5 recommendations", expanded=True):
+        top = state.top_recs[:5]
+        if not top:
+            st.caption("Add liked movies to get recommendations.")
+            return
+        chart = pd.DataFrame(
+            {
+                "movie": [movie_label(catalog, movie_id) for movie_id, _, _ in top],
+                "score": [round(score, 3) for _, score, _ in top],
+            }
+        )
+        st.bar_chart(chart, x="movie", y="score", horizontal=True, sort="-score", height=220)
+        cosines = " · ".join(
+            f"{movie_label(catalog, movie_id)}: {cosine:.2f}" for movie_id, _, cosine in top
+        )
+        st.caption(
+            "Score = cosine similarity × (0.7 + 0.3 × IMDb rating / 10), the recommender's "
+            f"ranking. Cosine similarity to you (sets link length): {cosines}"
+        )
+
+
 def why_these(model: ContentRecommender, profile) -> None:
     with st.expander("Why these movies? Top features in your profile"):
         if profile is None:
@@ -515,6 +545,7 @@ def main() -> None:
             + (" · getting crowded: try Remove, Tidy layout or Reset" if movie_count > CROWDED_NODES else "")
         )
     with detail_col:
+        top_recommendations(catalog)
         details(model, catalog, profile, k, min_score)
     why_these(model, profile)
 
