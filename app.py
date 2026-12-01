@@ -168,6 +168,10 @@ def sync_core(model: ContentRecommender, ring: int, min_score: float) -> None:
     key = (tuple(ids), tuple(ratings or ()), ring, model.min_votes, min_score)
     if key == state.core_key:
         return
+    if state.core_key is None or key[:2] != state.core_key[:2]:
+        # A new profile vector moves every movie's distance to You, so old
+        # positions are wrong: lay the whole web out again from scratch.
+        state.positions = {}
     state.core_key = key
     seeds: list[tuple[Any, float]] = [(movie_id, 0.0) for movie_id in state.seeds]
     recs: list[tuple[Any, float]] = []
