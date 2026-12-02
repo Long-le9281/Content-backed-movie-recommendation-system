@@ -328,7 +328,7 @@ def sidebar(model: ContentRecommender, catalog: pd.DataFrame) -> tuple[int, int,
                     on_click=add_seed,
                     args=(pick,),
                     type="primary",
-                    width="stretch",
+                    use_container_width=True,
                 )
 
         preset = st.selectbox(
@@ -343,7 +343,7 @@ def sidebar(model: ContentRecommender, catalog: pd.DataFrame) -> tuple[int, int,
             on_click=load_preset,
             args=(model, preset),
             disabled=preset is None,
-            width="stretch",
+            use_container_width=True,
         )
         with st.expander("…or a MovieLens user"):
             user_id = st.text_input("User ID", placeholder="e.g. 1").strip()
@@ -352,7 +352,7 @@ def sidebar(model: ContentRecommender, catalog: pd.DataFrame) -> tuple[int, int,
                 on_click=load_user,
                 args=(catalog, user_id),
                 disabled=not user_id,
-                width="stretch",
+                use_container_width=True,
             )
             st.caption(
                 f"Seeds the web with the user's {MAX_USER_SEEDS} top-rated movies; "
@@ -380,7 +380,7 @@ def sidebar(model: ContentRecommender, catalog: pd.DataFrame) -> tuple[int, int,
         model.min_votes = st.select_slider(
             "Minimum IMDb votes", [0, 100, 1_000, 10_000, 100_000], value=100
         )
-        st.button("Reset", on_click=start_over, args=([],), width="stretch")
+        st.button("Reset", on_click=start_over, args=([],), use_container_width=True)
     return ring, k, min_score
 
 
@@ -417,7 +417,7 @@ def show_movie(model, catalog, profile, movie_id, k, min_score) -> None:
         on_click=expand,
         args=(model, movie_id, k, min_score),
         type="primary",
-        width="stretch",
+        use_container_width=True,
         help=f"Add this movie's {k} nearest neighbours to the web.",
     )
     like_col.button(
@@ -425,9 +425,9 @@ def show_movie(model, catalog, profile, movie_id, k, min_score) -> None:
         on_click=add_seed,
         args=(movie_id,),
         disabled=kind == "seed",
-        width="stretch",
+        use_container_width=True,
     )
-    remove_col.button("Remove", on_click=remove_movie, args=(movie_id,), width="stretch")
+    remove_col.button("Remove", on_click=remove_movie, args=(movie_id,), use_container_width=True)
 
     st.markdown("**Linked to**")
     for other, score in web.links_of(movie_id)[:12]:
@@ -479,7 +479,7 @@ def horizontal_bar_chart(
     )
     if height is not None:
         chart = chart.properties(height=height)
-    st.altair_chart(chart, width="stretch")
+    st.altair_chart(chart, use_container_width=True)
 
 
 def top_recommendations(catalog: pd.DataFrame) -> None:

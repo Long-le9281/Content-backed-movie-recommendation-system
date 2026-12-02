@@ -11,7 +11,12 @@ From the project root, install the Python dependencies:
 
 ```text
 python -m pip install -r requirements.txt
+python -m streamlit run app.py
 ```
+
+Run the install command once in each Python environment after cloning (and
+again after pulling dependency changes). Starting Streamlit does not install
+Python packages automatically. The app supports Streamlit 1.32.0 and newer.
 
 The MovieLens and IMDb files should be under `recommender_data/`. The build
 command later in this README joins them into `recommender_data/interactions.csv`.
@@ -149,7 +154,7 @@ instead of a table. It reads only `recommender_data/movie_features.csv`
 (plus `ratings.csv` if you load a MovieLens user).
 
 ```text
-streamlit run app.py
+python -m streamlit run app.py
 ```
 
 Pick liked movies in the sidebar (title search, a preset from `demo.py`, or a
