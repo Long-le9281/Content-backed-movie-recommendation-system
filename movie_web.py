@@ -5,7 +5,7 @@ The web has one ``you`` node (the taste profile), the liked ``seed`` movies, the
 expanding a node. Edges are undirected and carry a cosine similarity.
 
 On screen, link length is a fixed monotonic transform of cosine distance,
-times a fixed scale. Raising the distance to the eighth power spreads the
+times a fixed scale. Raising the distance to the fifth power spreads the
 visual layout while keeping more-similar movies closer.
 """
 
@@ -20,7 +20,7 @@ import pandas as pd
 
 YOU = "you"
 PIXELS_PER_UNIT = 1500.0  # screen length of transformed distance 1.0
-LAYOUT_DISTANCE_POWER = 8.0
+LAYOUT_DISTANCE_POWER = 5.0
 _ANGLES = [2 * math.pi * step / 72 for step in range(72)]
 _ENOUGH_ROOM = 0.3  # clearance beyond this does not make a spot any better
 
