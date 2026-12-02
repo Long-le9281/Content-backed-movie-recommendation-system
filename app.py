@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import altair as alt
 import pandas as pd
 import streamlit as st
 from st_cytoscape import cytoscape
@@ -21,6 +22,7 @@ from content_recommender import ContentRecommender, is_informative_term
 from demo import PRESETS
 from movie_web import (
     GENRE_COLOURS,
+    LAYOUT_DISTANCE_POWER,
     OTHER_COLOUR,
     YOU,
     MovieWeb,
@@ -168,12 +170,23 @@ def build_profile(model: ContentRecommender):
 def sync_core(model: ContentRecommender, ring: int, min_score: float) -> None:
     """Rebuild the profile's recommendation ring when its inputs change."""
     ids, ratings = profile_inputs()
-    key = (tuple(ids), tuple(ratings or ()), ring, model.min_votes, min_score)
+    key = (
+        tuple(ids),
+        tuple(ratings or ()),
+        ring,
+        model.min_votes,
+        min_score,
+        LAYOUT_DISTANCE_POWER,
+    )
     if key == state.core_key:
         return
-    if state.core_key is None or key[:2] != state.core_key[:2]:
-        # A new profile vector moves every movie's distance to You, so old
-        # positions are wrong: lay the whole web out again from scratch.
+    layout_changed = (
+        state.core_key is None
+        or len(state.core_key) != len(key)
+        or state.core_key[-1] != LAYOUT_DISTANCE_POWER
+    )
+    if state.core_key is None or key[:2] != state.core_key[:2] or layout_changed:
+        # A new profile or layout mapping invalidates the existing positions.
         state.positions = {}
     state.core_key = key
     seeds: list[tuple[Any, float]] = [(movie_id, 0.0) for movie_id in state.seeds]
@@ -408,7 +421,11 @@ def show_movie(model, catalog, profile, movie_id, k, min_score) -> None:
         help=f"Add this movie's {k} nearest neighbours to the web.",
     )
     like_col.button(
-        "Like", on_click=add_seed, args=(movie_id,), disabled=kind == "seed", width="stretch"
+        "Like",
+        on_click=add_seed,
+        args=(movie_id,),
+        disabled=kind == "seed",
+        width="stretch",
     )
     remove_col.button("Remove", on_click=remove_movie, args=(movie_id,), width="stretch")
 
@@ -446,6 +463,25 @@ def details(model, catalog, profile, k, min_score) -> None:
         show_movie(model, catalog, profile, target, k, min_score)
 
 
+def horizontal_bar_chart(
+    data: pd.DataFrame,
+    category: str,
+    value: str,
+    height: int | None = None,
+) -> None:
+    chart = alt.Chart(data).mark_bar().encode(
+        x=alt.X(f"{value}:Q", title=None),
+        y=alt.Y(f"{category}:N", sort="-x", title=None),
+        tooltip=[
+            alt.Tooltip(f"{category}:N"),
+            alt.Tooltip(f"{value}:Q", format=".3f"),
+        ],
+    )
+    if height is not None:
+        chart = chart.properties(height=height)
+    st.altair_chart(chart, width="stretch")
+
+
 def top_recommendations(catalog: pd.DataFrame) -> None:
     with st.expander("Top 5 recommendations", expanded=True):
         top = state.top_recs[:5]
@@ -458,13 +494,13 @@ def top_recommendations(catalog: pd.DataFrame) -> None:
                 "score": [round(score, 3) for _, score, _ in top],
             }
         )
-        st.bar_chart(chart, x="movie", y="score", horizontal=True, sort="-score", height=220)
+        horizontal_bar_chart(chart, "movie", "score", height=220)
         cosines = " · ".join(
             f"{movie_label(catalog, movie_id)}: {cosine:.2f}" for movie_id, _, cosine in top
         )
         st.caption(
             "Score = cosine similarity × (0.7 + 0.3 × IMDb rating / 10), the recommender's "
-            f"ranking. Cosine similarity to you (sets link length): {cosines}"
+            f"ranking. Cosine similarity to you (sets visual link length): {cosines}"
         )
 
 
@@ -477,7 +513,7 @@ def why_these(model: ContentRecommender, profile) -> None:
             terms = terms[terms["term"].map(is_informative_term)].copy()
             terms["feature"] = terms["term"].map(pretty_term)
             chart = terms.groupby("feature", as_index=False, sort=False)["weight"].sum().head(12)
-            st.bar_chart(chart, x="feature", y="weight", horizontal=True, sort="-weight")
+            horizontal_bar_chart(chart, "feature", "weight")
         chips = "".join(
             f"<span style='white-space:nowrap;margin-right:12px'>"
             f"<span style='display:inline-block;width:10px;height:10px;border-radius:50%;"
@@ -535,7 +571,7 @@ def main() -> None:
         movie_count = len(web.nodes) - (YOU in web.nodes)
         st.caption(
             f"{movie_count} movies · {len(web.edges)} links · "
-            "link length = 1 − cosine similarity (shorter and thicker = more similar)"
+            "link length = (1 − cosine similarity)⁸ (shorter and thicker = more similar)"
             + (" · getting crowded: try Remove or Reset" if movie_count > CROWDED_NODES else "")
         )
     with detail_col:

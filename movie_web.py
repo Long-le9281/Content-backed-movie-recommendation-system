@@ -4,9 +4,9 @@ The web has one ``you`` node (the taste profile), the liked ``seed`` movies, the
 ``rec`` movies recommended from the profile, and ``neighbour`` movies added by
 expanding a node. Edges are undirected and carry a cosine similarity.
 
-On screen, a link's length is its cosine distance, 1 - similarity, times a
-fixed scale. The mapping is never rescaled to the movies currently shown, so a
-length means the same thing in every web: the same distance the KNN uses.
+On screen, link length is a fixed monotonic transform of cosine distance,
+times a fixed scale. Raising the distance to the eighth power spreads the
+visual layout while keeping more-similar movies closer.
 """
 
 from __future__ import annotations
@@ -19,7 +19,8 @@ import pandas as pd
 
 
 YOU = "you"
-PIXELS_PER_UNIT = 600.0  # screen length of cosine distance 1.0
+PIXELS_PER_UNIT = 1500.0  # screen length of transformed distance 1.0
+LAYOUT_DISTANCE_POWER = 8.0
 _ANGLES = [2 * math.pi * step / 72 for step in range(72)]
 _ENOUGH_ROOM = 0.3  # clearance beyond this does not make a spot any better
 
@@ -54,6 +55,11 @@ def edge_key(a: Any, b: Any) -> frozenset:
 def distance(similarity: float) -> float:
     """Cosine distance for a cosine similarity, clamped to [0, 1]."""
     return 1.0 - min(max(float(similarity), 0.0), 1.0)
+
+
+def layout_distance(similarity: float) -> float:
+    """Visually spread cosine distances while preserving their order."""
+    return distance(similarity) ** LAYOUT_DISTANCE_POWER
 
 
 def colour_genre(genres: Any) -> tuple[str, str]:
@@ -167,15 +173,15 @@ class MovieWeb:
     def layout(
         self, previous: dict[Any, tuple[float, float]] | None = None
     ) -> dict[Any, tuple[float, float]]:
-        """Return node positions, in units of cosine distance.
+        """Return node positions, in units of transformed cosine distance.
 
         Nodes that already have a position in ``previous`` stay where they
         are, so the web does not jump around as it grows. Each new node goes
-        exactly ``1 - similarity`` away from its most similar placed
-        neighbour, taking the strongest links first (a maximum spanning
-        tree). Its direction is the one that best matches its other links and
-        keeps it clear of other nodes. Those other links can only be
-        approximately the right length. Deterministic.
+        ``layout_distance(similarity)`` away from its most similar placed
+        neighbour, taking the strongest links first (a maximum spanning tree).
+        Its direction is the one that best matches its other links and keeps
+        it clear of other nodes. Those other links can only be approximately
+        the right length. Deterministic.
         """
         positions = {node: previous[node] for node in self.nodes if node in (previous or {})}
         while len(positions) < len(self.nodes):
@@ -188,7 +194,7 @@ class MovieWeb:
                 positions[node] = (right + 1.0, 0.0) if positions else (0.0, 0.0)
                 continue
             anchor, node, score = link
-            positions[node] = self._best_spot(node, anchor, distance(score), positions)
+            positions[node] = self._best_spot(node, anchor, layout_distance(score), positions)
         return positions
 
     def _strongest_link_out(self, positions: dict) -> tuple[Any, Any, float] | None:
@@ -210,7 +216,7 @@ class MovieWeb:
         if length <= 1e-9:
             return ax, ay
         others = [
-            (positions[other], distance(score))
+            (positions[other], layout_distance(score))
             for other, score in self.links_of(node)
             if other in positions and other != anchor
         ]
@@ -255,7 +261,7 @@ class MovieWeb:
                     "genre": genre,
                     "colour": colour,
                 }
-            # Positions encode cosine distance, so nodes can't be dragged.
+            # Positions encode transformed cosine distance, so nodes can't be dragged.
             element = {"data": data, "classes": kind, "grabbable": False}
             if node in positions:
                 x, y = positions[node]

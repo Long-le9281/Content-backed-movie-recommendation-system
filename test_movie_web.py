@@ -9,12 +9,14 @@ import pandas as pd
 
 from movie_web import (
     GENRE_COLOURS,
+    LAYOUT_DISTANCE_POWER,
     OTHER_COLOUR,
     PIXELS_PER_UNIT,
     YOU,
     MovieWeb,
     colour_genre,
     distance,
+    layout_distance,
     movie_label,
     pretty_terms,
 )
@@ -101,15 +103,21 @@ class MovieWebTests(unittest.TestCase):
         self.assertEqual(set(web.nodes), {YOU, 1})
         self.assertEqual(set(web.edges), {frozenset((YOU, 1))})
 
-    def test_layout_puts_each_movie_at_its_cosine_distance(self) -> None:
+    def test_layout_uses_transformed_cosine_distance(self) -> None:
         web = core_web()
 
         positions = web.layout()
 
         self.assertEqual(positions[YOU], (0.0, 0.0))
-        self.assertAlmostEqual(math.dist(positions[YOU], positions[1]), 0.4)
-        self.assertAlmostEqual(math.dist(positions[YOU], positions[2]), 0.6)
-        self.assertAlmostEqual(math.dist(positions[2], positions[3]), 0.7)
+        self.assertAlmostEqual(
+            math.dist(positions[YOU], positions[1]), 0.4**LAYOUT_DISTANCE_POWER
+        )
+        self.assertAlmostEqual(
+            math.dist(positions[YOU], positions[2]), 0.6**LAYOUT_DISTANCE_POWER
+        )
+        self.assertAlmostEqual(
+            math.dist(positions[2], positions[3]), 0.7**LAYOUT_DISTANCE_POWER
+        )
 
     def test_single_liked_movie_sits_on_top_of_you(self) -> None:
         web = MovieWeb()
@@ -119,8 +127,14 @@ class MovieWebTests(unittest.TestCase):
         positions = web.layout()
 
         self.assertEqual(positions[1], positions[YOU])
-        self.assertAlmostEqual(math.dist(positions[YOU], positions[2]), 0.55)
-        self.assertGreater(math.dist(positions[2], positions[3]), 0.1)
+        self.assertAlmostEqual(
+            math.dist(positions[YOU], positions[2]), 0.55**LAYOUT_DISTANCE_POWER
+        )
+        self.assertLess(
+            math.dist(positions[YOU], positions[2]),
+            math.dist(positions[YOU], positions[3]),
+        )
+        self.assertNotEqual(positions[2], positions[3])
 
     def test_layout_keeps_existing_positions_and_is_deterministic(self) -> None:
         web = core_web()
@@ -133,7 +147,9 @@ class MovieWebTests(unittest.TestCase):
         self.assertEqual(set(second), set(web.nodes))
         for node, position in first.items():
             self.assertEqual(second[node], position)
-        self.assertAlmostEqual(math.dist(second[3], second[4]), 0.8)
+        self.assertAlmostEqual(
+            math.dist(second[3], second[4]), 0.8**LAYOUT_DISTANCE_POWER
+        )
         self.assertEqual(web.layout(), web.layout())
 
     def test_layout_places_a_disconnected_group_beside_the_web(self) -> None:
@@ -145,14 +161,27 @@ class MovieWebTests(unittest.TestCase):
 
         positions = web.layout()
 
-        self.assertAlmostEqual(math.dist(positions[1], positions[2]), 0.5)
-        self.assertAlmostEqual(math.dist(positions[3], positions[4]), 0.7)
+        self.assertAlmostEqual(
+            math.dist(positions[1], positions[2]), 0.5**LAYOUT_DISTANCE_POWER
+        )
+        self.assertAlmostEqual(
+            math.dist(positions[3], positions[4]), 0.7**LAYOUT_DISTANCE_POWER
+        )
         self.assertEqual(len(set(positions.values())), 4)
 
     def test_distance_is_clamped_cosine_distance(self) -> None:
         self.assertAlmostEqual(distance(0.25), 0.75)
         self.assertEqual(distance(1.2), 0.0)
         self.assertEqual(distance(-0.1), 1.0)
+
+    def test_layout_distance_stretches_lower_similarities_monotonically(self) -> None:
+        self.assertAlmostEqual(layout_distance(0.2), 0.8**LAYOUT_DISTANCE_POWER)
+        self.assertAlmostEqual(layout_distance(1.0), 0.0)
+        self.assertGreater(layout_distance(0.2), layout_distance(0.3))
+        self.assertGreater(
+            layout_distance(0.2) - layout_distance(0.3),
+            distance(0.2) - distance(0.3),
+        )
 
     def test_to_cytoscape_builds_nodes_edges_and_selection(self) -> None:
         web = core_web()
@@ -174,7 +203,9 @@ class MovieWebTests(unittest.TestCase):
         self.assertEqual(nodes["you"]["position"], {"x": 0.0, "y": 0.0})
         seed_position = nodes["1"]["position"]
         self.assertAlmostEqual(
-            math.hypot(seed_position["x"], seed_position["y"]), 0.4 * PIXELS_PER_UNIT, places=0
+            math.hypot(seed_position["x"], seed_position["y"]),
+            0.4**LAYOUT_DISTANCE_POWER * PIXELS_PER_UNIT,
+            places=0,
         )
         self.assertEqual(edges["1~you"]["classes"], "seed-link")
         self.assertEqual(edges["2~you"]["classes"], "rec-link")

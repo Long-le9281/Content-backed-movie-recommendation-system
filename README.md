@@ -1,8 +1,8 @@
 # Content-backed-movie-recommendation-system
 
-Install the Python dependencies with `python -m pip install pandas scipy
-scikit-learn`. The MovieLens and IMDb files should be under `recommender_data/`.
-The recommender reads two files: the per-movie catalog
+Install the Python dependencies with `python -m pip install -r requirements.txt`.
+The MovieLens and IMDb files should be under `recommender_data/`. The recommender
+reads two files: the per-movie catalog
 `recommender_data/movie_features.csv` (built by `merge_movielens_imdb.ipynb`)
 and, for `--user-id`, MovieLens `recommender_data/movielens/ml-32m/ratings.csv`.
 ## Setup
