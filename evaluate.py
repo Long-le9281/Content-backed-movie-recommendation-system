@@ -9,7 +9,6 @@ Examples:
     python evaluate.py                          # 1000 users, content + baselines
     python evaluate.py --n-users 200            # quicker run
     python evaluate.py --reuse-split            # skip re-reading ratings.csv
-    python evaluate.py --reuse-split --experiments   # add ablations / variants
 
 Outputs (in --out-dir, default evaluation_results/):
     split.csv        the sampled users' ratings, each marked train or test
@@ -17,7 +16,6 @@ Outputs (in --out-dir, default evaluation_results/):
     per_user.csv     every metric for every user, method and K
     summary.csv      means with 95% bootstrap confidence intervals, plus coverage
     metrics_vs_k.png recall/NDCG/hit rate against K (needs matplotlib)
-    experiments_vs_k.png  the same for the --experiments variants
 """
 
 from __future__ import annotations
@@ -26,7 +24,6 @@ import argparse
 import json
 import math
 import time
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Sequence
 
@@ -196,58 +193,25 @@ def bootstrap_ci(
 # --------------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
-class Variant:
-    """One configuration of the content recommender."""
-
-    name: str
-    features: tuple[str, ...] = ("genres", "tags", "crew")
-    weighting: str = "rating"  # "rating": weight = rating - 3; "plain": mean of liked
-    rerank: bool = True  # blend IMDb averageRating into the score
-    min_votes: int | None = None  # None: use --min-votes
+CONTENT = "content"
 
 
-DEFAULT_VARIANT = Variant("content")
-EXPERIMENT_VARIANTS = [
-    Variant("content_genres_only", features=("genres",)),
-    Variant("content_genres_tags", features=("genres", "tags")),
-    Variant("content_plain_mean", weighting="plain"),
-    Variant("content_no_rerank", rerank=False),
-    Variant("content_min_votes_10k", min_votes=10_000),
-    Variant("content_min_votes_100k", min_votes=100_000),
-]
-
-
-def build_model(catalog: pd.DataFrame, variant: Variant, base_min_votes: int) -> ContentRecommender:
-    data = catalog.copy()
-    if "tags" not in variant.features:
-        data["grouped_tags"] = ""
-    if "crew" not in variant.features:
-        data = data.drop(columns=["directors", "writers"], errors="ignore")
-    if not variant.rerank:
-        data = data.drop(columns=["averageRating"], errors="ignore")
-    min_votes = base_min_votes if variant.min_votes is None else variant.min_votes
-    model = ContentRecommender(data=data, min_votes=min_votes)
+def build_model(catalog: pd.DataFrame, min_votes: int) -> ContentRecommender:
+    model = ContentRecommender(data=catalog.copy(), min_votes=min_votes)
     model.load_data()
     model.fit_knn()
     return model
 
 
-def recommend_content(
-    model: ContentRecommender,
-    train: pd.DataFrame,
-    weighting: str,
-    n: int,
-) -> list[int]:
-    """Top-n movie IDs from the training ratings; all training movies are excluded."""
+def recommend_content(model: ContentRecommender, train: pd.DataFrame, n: int) -> list[int]:
+    """Top-n movie IDs from the training ratings; all training movies are excluded.
+
+    The profile is rating-weighted (weight = rating - 3), as in the app and CLI.
+    """
     train_ids = train["movieId"].astype("int64").tolist()
-    if weighting == "plain":
-        liked = train.loc[train["rating"] >= LIKED_THRESHOLD, "movieId"]
-        profile = model.build_profile_from_movie_ids(liked.astype("int64").tolist())
-    else:
-        profile = model.build_profile_from_movie_ids(
-            train_ids, train["rating"].astype(float).tolist()
-        )
+    profile = model.build_profile_from_movie_ids(
+        train_ids, train["rating"].astype(float).tolist()
+    )
     result = model._recommend_from_profile(profile, set(train_ids), n)
     assert model.movie_data is not None
     # The result keeps movie_data's positional index, which maps back to movieId.
@@ -308,21 +272,20 @@ def evaluate(
     catalog: pd.DataFrame,
     split: pd.DataFrame,
     popularity: pd.Series,
-    variants: list[Variant],
     ks: list[int],
     min_votes: int,
     seed: int,
-    include_baselines: bool = True,
 ) -> tuple[pd.DataFrame, dict]:
-    """Score every method on every sampled user. Returns per-user rows and info."""
+    """Score the content model and both baselines on every sampled user.
+
+    Returns per-user rows and run info.
+    """
     max_k = max(ks)
     eligible = eligible_movie_ids(catalog, min_votes)
     eligible_set = set(eligible.tolist())
     genres = genre_lookup(catalog)
 
-    # Relevant = hidden, liked, and recommendable at the base --min-votes.
-    # Variants with a stricter min_votes keep this same target, so their
-    # score shows the real cost of hiding less-known movies.
+    # Relevant = hidden, liked, and recommendable at --min-votes.
     users = []
     skipped = {"no_relevant_test_movies": 0, "no_liked_train_movies": 0}
     for user_id, group in split.groupby("userId", sort=True):
@@ -342,26 +305,24 @@ def evaluate(
         raise ValueError("No sampled user has both liked training and relevant test movies.")
 
     rows: list[dict] = []
-    if include_baselines:
-        ranked = popularity[popularity.index.isin(eligible_set)].sort_values(
-            ascending=False, kind="stable"
-        ).index.to_numpy()
-        rng = np.random.default_rng(seed)
-        for user_id, train, relevant in users:
-            train_ids = set(train["movieId"].astype("int64"))
-            rows += score_user(user_id, "popularity", recommend_popularity(ranked, train_ids, max_k), relevant, ks, genres)
-            rows += score_user(user_id, "random", recommend_random(eligible, train_ids, max_k, rng), relevant, ks, genres)
+    ranked = popularity[popularity.index.isin(eligible_set)].sort_values(
+        ascending=False, kind="stable"
+    ).index.to_numpy()
+    rng = np.random.default_rng(seed)
+    for user_id, train, relevant in users:
+        train_ids = set(train["movieId"].astype("int64"))
+        rows += score_user(user_id, "popularity", recommend_popularity(ranked, train_ids, max_k), relevant, ks, genres)
+        rows += score_user(user_id, "random", recommend_random(eligible, train_ids, max_k, rng), relevant, ks, genres)
 
-    for variant in variants:
-        start = time.perf_counter()
-        print(f"[{variant.name}] building TF-IDF features and KNN index...", flush=True)
-        model = build_model(catalog, variant, min_votes)
-        for i, (user_id, train, relevant) in enumerate(users, start=1):
-            recommended = recommend_content(model, train, variant.weighting, max_k)
-            rows += score_user(user_id, variant.name, recommended, relevant, ks, genres)
-            if i % 100 == 0 or i == len(users):
-                print(f"[{variant.name}] {i}/{len(users)} users", flush=True)
-        print(f"[{variant.name}] done in {time.perf_counter() - start:.0f}s", flush=True)
+    start = time.perf_counter()
+    print(f"[{CONTENT}] building TF-IDF features and KNN index...", flush=True)
+    model = build_model(catalog, min_votes)
+    for i, (user_id, train, relevant) in enumerate(users, start=1):
+        recommended = recommend_content(model, train, max_k)
+        rows += score_user(user_id, CONTENT, recommended, relevant, ks, genres)
+        if i % 100 == 0 or i == len(users):
+            print(f"[{CONTENT}] {i}/{len(users)} users", flush=True)
+    print(f"[{CONTENT}] done in {time.perf_counter() - start:.0f}s", flush=True)
 
     info = {
         "users_sampled": int(split["userId"].nunique()),
@@ -463,8 +424,6 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--min-votes", type=int, default=100)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--reuse-split", action="store_true", help="Load split.csv/popularity.csv from --out-dir.")
-    parser.add_argument("--experiments", action="store_true", help="Also run the ablation and variant configs.")
-    parser.add_argument("--keep-test-user-tags", action="store_true", help="Use catalog tags as-is (leaks; for comparison).")
     args = parser.parse_args(argv)
     if args.n_users < 1:
         parser.error("--n-users must be at least 1.")
@@ -504,13 +463,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         split.to_csv(split_path, index=False)
         popularity.to_csv(popularity_path)
 
-    if not args.keep_test_user_tags:
-        print("Rebuilding tags without the sampled users' tags...", flush=True)
-        clean_tags = rebuild_user_tags(args.tags_path, split["userId"].unique())
-        catalog["grouped_tags"] = catalog["movieId"].map(clean_tags).fillna("")
+    print("Rebuilding tags without the sampled users' tags...", flush=True)
+    clean_tags = rebuild_user_tags(args.tags_path, split["userId"].unique())
+    catalog["grouped_tags"] = catalog["movieId"].map(clean_tags).fillna("")
 
-    variants = [DEFAULT_VARIANT] + (EXPERIMENT_VARIANTS if args.experiments else [])
-    per_user, info = evaluate(catalog, split, popularity, variants, args.k, args.min_votes, args.seed)
+    per_user, info = evaluate(catalog, split, popularity, args.k, args.min_votes, args.seed)
     summary = summarize(per_user, info["eligible_movies"], args.seed)
 
     per_user.to_csv(args.out_dir / "per_user.csv", index=False)
@@ -522,14 +479,11 @@ def main(argv: Sequence[str] | None = None) -> int:
           f"(skipped: {info['users_skipped']}); "
           f"{info['mean_relevant_per_user']:.1f} relevant hidden movies per user on average.")
     print_summary(summary)
-    plots = [("metrics_vs_k.png", [DEFAULT_VARIANT.name, "popularity", "random"], "Content model vs baselines")]
-    if args.experiments:
-        plots.append(("experiments_vs_k.png", [v.name for v in variants], "Content model variants"))
-    for filename, methods, title in plots:
-        if not plot_metrics(summary, args.out_dir / filename, methods, title):
-            print("\nmatplotlib is not installed; skipped the plots (pip install matplotlib).")
-            break
-        print(f"Plot saved to {args.out_dir / filename}")
+    plot_path = args.out_dir / "metrics_vs_k.png"
+    if plot_metrics(summary, plot_path, [CONTENT, "popularity", "random"], "Content model vs baselines"):
+        print(f"Plot saved to {plot_path}")
+    else:
+        print("\nmatplotlib is not installed; skipped the plot (pip install matplotlib).")
     print(f"Results written to {args.out_dir}")
     return 0
 

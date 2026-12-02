@@ -9,7 +9,6 @@ import numpy as np
 import pandas as pd
 
 from evaluate import (
-    Variant,
     build_model,
     build_split,
     evaluate,
@@ -103,9 +102,9 @@ class SplitTests(unittest.TestCase):
 class ContentEvaluationTests(unittest.TestCase):
     def test_hidden_movies_can_be_recommended(self) -> None:
         catalog = make_catalog()
-        model = build_model(catalog, Variant("content"), base_min_votes=100)
+        model = build_model(catalog, min_votes=100)
         train = pd.DataFrame({"movieId": [1, 2, 4], "rating": [5.0, 5.0, 1.0]})
-        recommended = recommend_content(model, train, "rating", n=3)
+        recommended = recommend_content(model, train, n=3)
         self.assertEqual(recommended[0], 3)  # the hidden horror film ranks first
         self.assertNotIn(1, recommended)  # training movies are excluded
         self.assertNotIn(6, recommended)  # below min_votes
@@ -121,7 +120,7 @@ class ContentEvaluationTests(unittest.TestCase):
             }
         )
         popularity = pd.Series({1: 9, 2: 8, 3: 7, 4: 6, 5: 5}, name="count")
-        per_user, info = evaluate(catalog, split, popularity, [Variant("content")], [1, 2], 100, 0)
+        per_user, info = evaluate(catalog, split, popularity, [1, 2], 100, 0)
         self.assertEqual(info["users_scored"], 1)  # user 2 has no liked hidden movie
         self.assertEqual(info["users_skipped"]["no_relevant_test_movies"], 1)
         content_k1 = per_user[(per_user["method"] == "content") & (per_user["k"] == 1)]
