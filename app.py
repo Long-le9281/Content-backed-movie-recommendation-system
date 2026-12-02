@@ -107,7 +107,7 @@ STYLESHEET = [
     {"selector": "node:selected", "style": {"border-width": 4, "border-color": "#ff4b4b"}},
 ]
 
-st.set_page_config(page_title="Movie Web", page_icon="🎬", layout="wide")
+st.set_page_config(page_title="Movie Web", layout="wide")
 state = st.session_state
 
 
@@ -242,7 +242,7 @@ def expand(model: ContentRecommender, movie_id: Any, k: int, min_score: float) -
     try:
         result = model.neighbours(movie_id, k=k)
     except ValueError as error:
-        st.toast(str(error), icon="⚠️")
+        st.toast(str(error))
         return
     added = 0
     for other, score in zip(result["movieId"], result["Cosine_Similarity"]):
@@ -252,7 +252,7 @@ def expand(model: ContentRecommender, movie_id: Any, k: int, min_score: float) -
         state.movie_web.add_node(int(other), "neighbour")
         state.movie_web.add_edge(movie_id, int(other), float(score))
     if not added:
-        st.toast("No new neighbours above the minimum score.", icon="ℹ️")
+        st.toast("No new neighbours above the minimum score.")
 
 
 def load_preset(model: ContentRecommender, name: str | None) -> None:
@@ -261,7 +261,7 @@ def load_preset(model: ContentRecommender, name: str | None) -> None:
     try:
         seeds = model.movie_ids_for_titles(PRESETS[name]["titles"])
     except ValueError as error:
-        st.toast(str(error), icon="⚠️")
+        st.toast(str(error))
         return
     start_over([int(movie_id) for movie_id in seeds])
 
@@ -271,7 +271,7 @@ def load_user(catalog: pd.DataFrame, user_id: str) -> None:
         with st.spinner(f"Reading user {user_id}'s ratings…"):
             ids, ratings = load_user_ratings(DEFAULT_RATINGS_PATH, user_id.strip())
     except (OSError, ValueError) as error:
-        st.toast(str(error), icon="⚠️")
+        st.toast(str(error))
         return
     history = {
         int(movie_id): float(rating)
@@ -285,13 +285,9 @@ def load_user(catalog: pd.DataFrame, user_id: str) -> None:
         reverse=True,
     )
     if not liked:
-        st.toast(f"User {user_id} has no ratings of 4.0 or higher in the catalog.", icon="⚠️")
+        st.toast(f"User {user_id} has no ratings of 4.0 or higher in the catalog.")
         return
     start_over(liked[:MAX_USER_SEEDS], history, user_id.strip())
-
-
-def tidy_layout() -> None:
-    state.positions = {}
 
 
 # --- page sections ------------------------------------------------------------
@@ -299,7 +295,7 @@ def tidy_layout() -> None:
 
 def sidebar(model: ContentRecommender, catalog: pd.DataFrame) -> tuple[int, int, float]:
     with st.sidebar:
-        st.header("🎬 Movie Web")
+        st.header("Movie Web")
         st.caption("A web of similar movies from the TF-IDF / KNN recommender.")
 
         st.subheader("Movies you like")
@@ -371,9 +367,7 @@ def sidebar(model: ContentRecommender, catalog: pd.DataFrame) -> tuple[int, int,
         model.min_votes = st.select_slider(
             "Minimum IMDb votes", [0, 100, 1_000, 10_000, 100_000], value=100
         )
-        left, right = st.columns(2)
-        left.button("Tidy layout", on_click=tidy_layout, width="stretch")
-        right.button("Reset", on_click=start_over, args=([],), width="stretch")
+        st.button("Reset", on_click=start_over, args=([],), width="stretch")
     return ring, k, min_score
 
 
@@ -453,7 +447,7 @@ def details(model, catalog, profile, k, min_score) -> None:
 
 
 def top_recommendations(catalog: pd.DataFrame) -> None:
-    with st.expander("📊 Top 5 recommendations", expanded=True):
+    with st.expander("Top 5 recommendations", expanded=True):
         top = state.top_recs[:5]
         if not top:
             st.caption("Add liked movies to get recommendations.")
@@ -542,7 +536,7 @@ def main() -> None:
         st.caption(
             f"{movie_count} movies · {len(web.edges)} links · "
             "link length = 1 − cosine similarity (shorter and thicker = more similar)"
-            + (" · getting crowded: try Remove, Tidy layout or Reset" if movie_count > CROWDED_NODES else "")
+            + (" · getting crowded: try Remove or Reset" if movie_count > CROWDED_NODES else "")
         )
     with detail_col:
         top_recommendations(catalog)
