@@ -7,10 +7,22 @@ import re
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pandas as pd
 from scipy.sparse import csr_matrix
-from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS, TfidfVectorizer
+from sklearn.metrics.pairwise import cosine_similarity
 from sklearn.neighbors import NearestNeighbors
+
+
+# Tag tokens that carry weight in the model but explain nothing to a reader,
+# e.g. "reference to ..." tags or the "100" in "afi 100".
+UNINFORMATIVE_TERMS = ENGLISH_STOP_WORDS | {"reference"}
+
+
+def is_informative_term(term: str) -> bool:
+    """Whether a TF-IDF term is worth showing as an explanation."""
+    return len(term) > 1 and not term.isdigit() and term not in UNINFORMATIVE_TERMS
 
 
 class ContentRecommender:
@@ -302,6 +314,79 @@ class ContentRecommender:
         order = dense.argsort()[::-1][:k]
         order = [index for index in order if dense[index] > 0]
         return pd.DataFrame({"term": terms[order], "weight": dense[order]})
+
+    def _position_of(self, movie_id: Any) -> int:
+        """Return the row of ``movie_id`` in ``movie_data`` and the feature matrix."""
+        self._ensure_embeddings()
+        assert self.movie_data is not None
+        matches = self.movie_data.index[self.movie_data["movieId"] == movie_id]
+        if len(matches) == 0:
+            raise ValueError(f"Movie ID {movie_id!r} was not found in the dataset.")
+        return int(matches[0])
+
+    def movie_ids_for_titles(self, titles: list[str]) -> list[Any]:
+        """Resolve titles (optionally with a year) to movie IDs, duplicates once."""
+        self._ensure_embeddings()
+        assert self.movie_data is not None
+        positions = self._resolve_title_positions(titles)
+        return self.movie_data.iloc[positions]["movieId"].tolist()
+
+    def movie_vector(self, movie_id: Any) -> csr_matrix:
+        """Return the TF-IDF vector x_i of one movie."""
+        position = self._position_of(movie_id)
+        assert self.movie_feature_matrix is not None
+        return self.movie_feature_matrix[position]
+
+    def similarities(self, vector: csr_matrix, movie_ids: list[Any]) -> np.ndarray:
+        """Cosine similarity between one vector (a profile or x_i) and each movie.
+
+        This is 1 minus the KNN's cosine distance, with no IMDb-rating blend.
+        """
+        if not len(movie_ids):
+            return np.empty(0)
+        assert self.movie_feature_matrix is not None
+        positions = [self._position_of(movie_id) for movie_id in movie_ids]
+        return cosine_similarity(vector, self.movie_feature_matrix[positions]).ravel()
+
+    def neighbours(self, movie_id: Any, k: int = 6) -> pd.DataFrame:
+        """Return the ``k`` movies most similar to one movie.
+
+        The movie's own vector x_i is used as the profile, so the same vote,
+        title, and IMDb-rating rules as the recommendations apply. Columns are
+        movieId, primaryTitle, genres_imdb, Similarity_Score (the ranking
+        score), and Cosine_Similarity (plain content similarity).
+        """
+        if k < 1:
+            raise ValueError("k must be at least 1.")
+        vector = self.movie_vector(movie_id)
+        assert self.movie_data is not None
+        result = self._recommend_from_profile(vector, {movie_id}, k)
+        # The result keeps movie_data's positional index, which maps back to movieId.
+        result.insert(0, "movieId", self.movie_data.loc[result.index, "movieId"].to_numpy())
+        result["Cosine_Similarity"] = self.similarities(vector, result["movieId"].tolist())
+        return result
+
+    def _shared_terms(self, u: csr_matrix, v: csr_matrix, k: int) -> list[str]:
+        """Informative terms that contribute most to the dot product of two vectors."""
+        product = csr_matrix(u.multiply(v))
+        if product.nnz == 0:
+            return []
+        terms = self.top_profile_terms(product, product.nnz)["term"]
+        return [term for term in terms if is_informative_term(term)][:k]
+
+    def explain_pair(self, a_id: Any, b_id: Any, k: int = 5) -> list[str]:
+        """Return the top TF-IDF terms two movies share (empty if none)."""
+        a, b = self._position_of(a_id), self._position_of(b_id)
+        assert self.movie_feature_matrix is not None
+        return self._shared_terms(
+            self.movie_feature_matrix[a], self.movie_feature_matrix[b], k
+        )
+
+    def explain_match(self, profile: csr_matrix, movie_id: Any, k: int = 5) -> list[str]:
+        """Return the top TF-IDF terms a profile and one movie share."""
+        position = self._position_of(movie_id)
+        assert self.movie_feature_matrix is not None
+        return self._shared_terms(profile, self.movie_feature_matrix[position], k)
 
     def get_top_n_recommendations_for_titles(
         self, titles: list[str], n: int = 10

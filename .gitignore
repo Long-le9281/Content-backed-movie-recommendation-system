@@ -1,4 +1,5 @@
 recommender_data/
 __pycache__/
+*/pyc
 *.py[cod]
 evaluation_results/
