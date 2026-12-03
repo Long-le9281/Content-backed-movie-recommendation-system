@@ -34,7 +34,6 @@ The project includes:
 
 - **Python 3.10 or newer** (developed and tested on Python 3.12)
 - About **2.5 GB of free disk space** for the datasets
-- An internet connection for the first setup
 
 All commands below are run from the **project root**, the folder that contains
 this README.
@@ -202,8 +201,7 @@ movieId,rating
 python -m movie_recommender.cli.recommender_cli --ratings-file my_ratings.csv --show-profile
 ```
 
-Without ratings, the profile is the plain average of the listed movies. With
-ratings, the `rating - 3` weighting below is used. Every listed movie is excluded
+The profile is the plain average of the listed movies. Every listed movie is excluded
 from the results.
 
 | Option | What it does |
@@ -273,13 +271,10 @@ explanations, but the model features are unchanged.
    TF-IDF vector `x_i` per movie, so rare shared features (a director, a specific
    tag) count more than common ones (a genre like Drama).
 2. **User profile.** The liked movies' vectors are averaged into one profile
-   vector `p`. For liked titles every movie counts equally. For a rating history,
-   only movies rated 4.0 or higher are used, weighted by how strongly they were
-   liked:
+   vector `p`. For liked titles every movie counts equally:
 
    ```text
-   weight       = rating - 3        (4 stars -> 1, 5 stars -> 2)
-   user profile = weighted average of the liked movies' vectors
+   user profile = average of the liked movies' vectors
    ```
 
 3. **Nearest neighbours.** `sklearn.neighbors.NearestNeighbors(metric="cosine")`
