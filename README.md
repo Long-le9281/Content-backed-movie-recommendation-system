@@ -1,209 +1,427 @@
-# Content-backed-movie-recommendation-system
+# Content-Backed Movie Recommendation System
 
-Install the Python dependencies with `python -m pip install -r requirements.txt`.
-The MovieLens and IMDb files should be under `recommender_data/`. The recommender
-reads two files: the per-movie catalog
-`recommender_data/movie_features.csv` (built by `python -m movie_recommender.data.setup_data`, or by hand with `notebooks/merge_movielens_imdb.ipynb`)
-and, for `--user-id`, MovieLens `recommender_data/movielens/ml-32m/ratings.csv`.
+A content-based movie recommender built for IMCS 3010. Every movie is represented
+as a TF-IDF vector of its IMDb genres, MovieLens user tags, directors and writers.
+Movies are recommended by their cosine similarity to the films a user likes,
+using K-nearest neighbours, rather than by how popular they are.
+
+The project includes:
+
+- a **command-line recommender** for liked titles, MovieLens users or a ratings file
+- an **interactive Movie Web** (Streamlit) that draws recommendations as a graph and
+  explains why movies are linked
+- a **held-out evaluation** against popularity and random baselines
+- **data pipeline validation** for the merged MovieLens and IMDb catalog
+- a **one-command data setup** that downloads and prepares all the datasets
+
+---
+
+## Contents
+
+- [Requirements](#requirements)
+- [Setup](#setup)
+- [Usage](#usage)
+- [How the model works](#how-the-model-works)
+- [Evaluation](#evaluation)
+- [Project structure](#project-structure)
+- [Running the tests](#running-the-tests)
+- [Troubleshooting](#troubleshooting)
+- [Data sources and licences](#data-sources-and-licences)
+
+---
+
+## Requirements
+
+- **Python 3.10 or newer** (developed and tested on Python 3.12)
+- About **2.5 GB of free disk space** for the datasets
+- An internet connection for the first setup
+
+All commands below are run from the **project root**, the folder that contains
+this README.
+
+---
+
 ## Setup
 
-From the project root, install the Python dependencies:
+### 1. Get the code
+
+```bash
+git clone https://github.com/Long-le9281/Content-backed-movie-recommendation-system.git
+cd Content-backed-movie-recommendation-system
+```
+
+### 2. Create a virtual environment
+
+A virtual environment keeps this project's libraries separate from the rest of
+your system.
+
+```bash
+python -m venv .venv
+```
+
+### 3. Activate the virtual environment
+
+**Windows (PowerShell)**
+
+```powershell
+.venv\Scripts\Activate.ps1
+```
+
+> If PowerShell says running scripts is disabled, allow it for your user once,
+> then activate again:
+> `Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned`
+
+**Windows (Command Prompt)**
+
+```bat
+.venv\Scripts\activate.bat
+```
+
+**macOS / Linux**
+
+```bash
+source .venv/bin/activate
+```
+
+Your prompt now starts with `(.venv)`. Activate the environment again each
+time you open a new terminal.
+
+### 4. Install the required libraries
+
+```bash
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+```
+
+Run the install again after pulling changes to `requirements.txt`. Starting the
+app does not install packages automatically. The app supports Streamlit 1.32.0
+and newer. `matplotlib` is optional; install it if you want the evaluation plots
+(`python -m pip install matplotlib`).
+
+### 5. Download the datasets and build the movie catalog
+
+```bash
+python -m movie_recommender.data.setup_data
+```
+
+This single command:
+
+1. downloads **MovieLens 32M** from GroupLens and checks it against the
+   published checksums
+2. downloads the IMDb `title.basics`, `title.ratings` and `title.crew` files and
+   checks they are complete
+3. extracts everything into `recommender_data/`
+4. builds the movie catalog `recommender_data/movie_features.csv` by joining
+   MovieLens and IMDb (the same merge as `notebooks/merge_movielens_imdb.ipynb`)
+
+The download is about 550 MB and the whole step takes a few minutes. It is safe
+to run again: files that are already present and verified are skipped, and an
+interrupted download resumes where it stopped.
+
+| Option | What it does |
+|---|---|
+| `--only movielens` / `--only imdb` | Download one source only |
+| `--force` | Download again even if the files are up to date |
+| `--skip-build` | Download only; don't build `movie_features.csv` |
+| `--data-dir PATH` | Put the data somewhere other than `recommender_data/` |
+| `-v` / `-q` | More / less output |
+
+After setup the data folder looks like this:
 
 ```text
-python -m pip install -r requirements.txt
+recommender_data/
+├── movie_features.csv          # one row per movie: the recommender's catalog
+├── movielens/ml-32m/           # ratings.csv, tags.csv, movies.csv, links.csv, ...
+└── imdb/                       # title.basics/ratings/crew .tsv.gz
+```
+
+### 6. Check that everything works
+
+```bash
+python -m unittest
+python -m movie_recommender.evaluation.pipeline_validation
+```
+
+All tests should pass, and the validation should report `PASS` with 87,585
+catalog rows.
+
+### 7. Run it
+
+```bash
 python -m streamlit run app.py
 ```
 
-Run the install command once in each Python environment after cloning (and
-again after pulling dependency changes). Starting Streamlit does not install
-Python packages automatically. The app supports Streamlit 1.32.0 and newer.
-
-The MovieLens and IMDb files should be under `recommender_data/`. The build
-command later in this README joins them into `recommender_data/interactions.csv`.
-
-### Linux setup
+Or get recommendations in the terminal:
 
 ```bash
-python -m pip install -r requirements.txt
-mkdir -p recommender_data/movielens recommender_data/imdb
-
-curl -L -o ml-32m.zip https://files.grouplens.org/datasets/movielens/ml-32m.zip
-unzip ml-32m.zip -d recommender_data/movielens
-rm ml-32m.zip
-
-curl -L -o recommender_data/imdb/title.basics.tsv.gz https://datasets.imdbws.com/title.basics.tsv.gz
-curl -L -o recommender_data/imdb/title.ratings.tsv.gz https://datasets.imdbws.com/title.ratings.tsv.gz
-curl -L -o recommender_data/imdb/title.crew.tsv.gz https://datasets.imdbws.com/title.crew.tsv.gz
+python -m movie_recommender.cli.recommender_cli --like "The Shining" -n 10
 ```
 
-### Windows setup
+---
 
-Run these commands in PowerShell from the project root:
+## Usage
 
-```powershell
-python -m pip install -r requirements.txt
-New-Item -ItemType Directory -Force recommender_data\movielens, recommender_data\imdb
+### Command-line recommender
 
-Invoke-WebRequest "https://files.grouplens.org/datasets/movielens/ml-32m.zip" `
-  -OutFile ml-32m.zip
-Expand-Archive ml-32m.zip -DestinationPath recommender_data\movielens -Force
-Remove-Item ml-32m.zip
+The recommender reads the catalog `recommender_data/movie_features.csv` and, only
+for `--user-id`, MovieLens `recommender_data/movielens/ml-32m/ratings.csv`. Give
+it exactly one source of liked movies.
 
-$imdb = "recommender_data\imdb"
-Invoke-WebRequest "https://datasets.imdbws.com/title.basics.tsv.gz" `
-  -OutFile "$imdb\title.basics.tsv.gz"
-Invoke-WebRequest "https://datasets.imdbws.com/title.ratings.tsv.gz" `
-  -OutFile "$imdb\title.ratings.tsv.gz"
-Invoke-WebRequest "https://datasets.imdbws.com/title.crew.tsv.gz" `
-  -OutFile "$imdb\title.crew.tsv.gz"
-```
+**From liked titles.** These are treated as equally preferred, so you don't need
+to enter ratings. No ratings file is read.
 
-In Windows PowerShell, `curl` is an alias for `Invoke-WebRequest`, so commands
-using Unix options such as `curl -O` are not valid. Use `curl.exe -O` or the
-PowerShell commands above.
-
-Meeting 2 (23-Sep-2026)
-How do you validate accuracy?
-no real users so there's a difficulty in testing
-the recommendation system can be wrong,
-there is no ground truth
--- look into how to validate a recommendation system
-
-Meeting 3 (30-Sep-2026)
-Start with K-NN, vary K, re-run, check how the set of movies are classified....
-check other classification approach
-visualize 
-
-What are the mathematical tools?
-
-## Content-based recommender
-
-`data_display.py --build-interactions` joins MovieLens ratings and tags with
-IMDb title, genre, director, writer, and rating/vote-count metadata.
-`content_recommender.py` builds a TF-IDF vector `x_i` for each movie from its
-genres, user tags, directors, and writers. By default, movies with fewer than
-100 IMDb votes are not recommended. For a user with highly rated movies
-(`rating >= 4.0`), the model combines each movie's TF-IDF feature vector into
-one user profile:
-
-```text
-weight = rating - 3
-user profile = weighted average of liked movies' feature vectors
-```
-
-Only movies rated 4.0 or higher are included. This gives a 4-star movie weight
-1 and a 5-star movie weight 2.
-
-The recommender fits `sklearn.neighbors.NearestNeighbors` with
-`metric="cosine"`. Its similarity score is `1 - distance`, and movies already
-seen by the user are removed before selecting the top results.
-
-Recommend from a MovieLens user's rating history:
-
-```text
-python -m movie_recommender.cli.recommender_cli --user-id 123 -n 10
-```
-
-`--user-id` reads only that user's rows from MovieLens `ratings.csv` (in
-chunks, stopping once past the user, since the file is ordered by userId) and
-joins them to `movie_features.csv` on `movieId`. Rated movies that are not in
-the catalog are skipped. Use `--movielens-ratings PATH` to point at a different
-ratings file. The merged `interactions.csv` from `--build-interactions` is not
-needed: it repeats every movie's features on each of its ~32M ratings and
-grows to hundreds of GB.
-
-For a quick title-based test, use the existing movie-feature catalog directly;
-this does not read any ratings file. The
-recommendation table is printed in the terminal:
-
-```text
+```bash
 python -m movie_recommender.cli.recommender_cli --like "The Shining" --like "American Psycho" -n 10
 ```
 
-The `--like` titles are treated as equally preferred. This matches the
-title-input use case and does not ask the user to enter ratings. The
-rating-weighted profile formula above applies only to `--user-id`: it reads
-existing ratings for that MovieLens user from `ratings.csv`. It does not
-represent ratings provided by the person currently running the recommender.
-Use `--user-id` only when you have a user ID with rating history.
+For duplicate titles, the release with the most IMDb votes is chosen. Add the
+year in parentheses to pick a specific release, for example `--like "Dune (1984)"`.
 
-For a new user who is not in MovieLens, pass a CSV with a `movieId` column and
-an optional `rating` column. Without ratings, the profile is the plain average
-of the listed movies' vectors. With ratings, the `rating - 3` weighting above
-is used. Every listed movie is excluded from the results. Add `--show-profile`
-to print the highest-weighted features of the profile vector:
+**From a MovieLens user's rating history.**
 
-```text
-python -m movie_recommender.cli.recommender_cli --ratings-file test_user_profile.csv --show-profile
+```bash
+python -m movie_recommender.cli.recommender_cli --user-id 123 -n 10
 ```
 
-`python -m unittest -v` runs assertions and reports pass/fail; it does not
-print the recommendations table.
+`--user-id` reads only that user's rows from `ratings.csv`. It reads in chunks
+and stops once past the user, since the file is ordered by `userId`. It then joins
+them to the catalog on `movieId`. Rated movies that are not in the catalog are
+skipped. Use `--movielens-ratings PATH` to point at a different ratings file.
 
-For duplicate titles, the highest-vote IMDb match is selected by default; add
-the release year in parentheses to choose a specific release. Use `--min-votes`
-to change the vote-count cutoff.
-The merged CSV includes `movieId`, `userId`, `rating`, `primaryTitle`,
-`genres_imdb`, `grouped_tags`, and `numVotes`; `directors` and `writers` are
-joined as additional text features.
+**From a ratings file (a new user who is not in MovieLens).** Pass a CSV with a
+`movieId` column and an optional `rating` column, for example:
 
-## Interactive movie web
+```csv
+movieId,rating
+1,5.0
+260,4.5
+2571,4.0
+```
 
-`app.py` is a Streamlit UI that shows recommendations as a web of movies
-instead of a table. It reads only `recommender_data/movie_features.csv`
-(plus `ratings.csv` if you load a MovieLens user).
+```bash
+python -m movie_recommender.cli.recommender_cli --ratings-file my_ratings.csv --show-profile
+```
 
-```text
+Without ratings, the profile is the plain average of the listed movies. With
+ratings, the `rating - 3` weighting below is used. Every listed movie is excluded
+from the results.
+
+| Option | What it does |
+|---|---|
+| `-n`, `--top-n` | Number of recommendations (default 10) |
+| `--min-votes` | Skip movies with fewer IMDb votes (default 100) |
+| `--show-profile` | Print the highest-weighted features of the profile vector |
+
+### Demo presets
+
+`demo.py` runs ready-made taste profiles such as `horror_fan`, `nolan_fan` and
+`ghibli`. It loads the model once, which is much faster than calling the CLI
+repeatedly.
+
+```bash
+python -m movie_recommender.cli.demo --list                # show the presets
+python -m movie_recommender.cli.demo                       # every preset, then a summary table
+python -m movie_recommender.cli.demo horror_fan ghibli     # just these presets
+python -m movie_recommender.cli.demo horror_fan --compare  # same profile at min_votes 100 / 10k / 100k
+python -m movie_recommender.cli.demo --user-id 1           # also a MovieLens user's history
+```
+
+### Interactive Movie Web
+
+```bash
 python -m streamlit run app.py
 ```
 
-Pick liked movies in the sidebar (title search, a preset from `demo.py`, or a
-MovieLens user ID). The star in the middle is your profile vector: dashed links
-go to the movies you liked, solid links to the movies recommended from it.
-Click a movie to see its details and the TF-IDF terms it shares with each
-linked movie, then **Expand** to add its nearest neighbours (`neighbours()`),
-**Like** to add it to the profile, or **Remove** to prune it. Nodes are
-coloured by genre, and existing nodes keep their place as the web grows.
-Nodes can't be dragged, since their
-positions encode distance. The recommendation ring holds up to 200 movies;
-labels hide when zoomed out, so zoom in to read them.
+The Streamlit app shows recommendations as a web of movies instead of a table.
+It reads only `recommender_data/movie_features.csv`.
 
-Link length is the cosine distance `1 - cosine similarity`, the same distance
-the KNN uses, at a fixed 600 px per unit. It is deliberately not min-max or
-z-score rescaled to the movies on screen, because then a length would mean
-something different in every web. With one liked movie the profile is that
-movie's vector (similarity 1, distance 0), so it sits on top of the star. Each
-movie is placed exactly at its distance from its most similar linked node;
-when a movie has several links, the others are only approximately to scale.
-Lengths, thickness, the minimum-score slider and the "Similarity to you" stat
-all use plain cosine similarity. Which movies are recommended still uses the
-usual ranking, which blends in the IMDb rating.
-Crew IDs have no names in the dataset, so shared directors and writers show as
+- **Search** for a title in the sidebar and choose **Set as center movie**. That
+  movie becomes the centre of the web, linked to its recommendations.
+- **Click a movie** to see its details, its similarity to the centre, and the
+  TF-IDF terms it shares with each linked movie.
+- **Expand** adds that movie's nearest neighbours, **Set as center** rebuilds the
+  web around it, and **Remove** prunes it. **Reset** clears the web.
+- Sliders set how many recommendations to show (up to 200), the neighbours added
+  per expansion, the minimum similarity for a link, and the IMDb vote threshold.
+- The **Top 5 recommendations** chart and the **Why these movies?** panel
+  summarise the ranking and the profile's strongest features.
+
+Nodes are coloured by genre and keep their place as the web grows. They can't be
+dragged, because their positions encode distance. Labels hide when zoomed out,
+so zoom in to read them.
+
+**How distances are drawn.** Link length is the cosine distance
+`1 - cosine similarity`, the same distance the KNN uses, at a fixed 600 px per
+unit. It is deliberately not rescaled to the movies on screen, so a given length
+means the same similarity in every web. Each movie is placed exactly at its
+distance from its most similar linked node. When a movie has several links, the
+others are only approximately to scale. Lengths, line thickness and the minimum-score
+slider use plain cosine similarity. Which movies are recommended still uses the
+ranking that blends in the IMDb rating (see below).
+
+IMDb gives crew members only as IDs, so shared directors and writers show as
 "same director" / "same writer". Stop words and numbers are left out of the
-explanations, but the model features are unchanged. The graph logic lives in
-`movie_web.py`, which `test_movie_web.py` tests without Streamlit.
+explanations, but the model features are unchanged.
 
-## Held-out evaluation
+---
 
-`evaluate.py` measures how well the recommender predicts movies a user
-actually liked. It samples MovieLens users (default 1000, each with at least
-20 ratings and 10 ratings >= 4.0), hides a random 20% of each user's ratings,
-builds the profile from the other 80%, and checks whether the hidden movies
-rated 4.0 or higher appear in the top-K list. The split is seeded per user
-(`--seed`), so runs are reproducible.
+## How the model works
 
-```text
-python -m movie_recommender.evaluation.evaluate                         # content model + popularity and random baselines
-python -m movie_recommender.evaluation.evaluate --reuse-split           # same split, skips re-reading ratings.csv
-python -m unittest tests.test_evaluate -v
+1. **Movie vectors.** Each movie's text is its IMDb genres, its MovieLens user tags
+   and its director and writer IDs (prefixed, e.g. `director_nm0000229`, so each
+   person is a unique token). `TfidfVectorizer` turns these into one L2-normalised
+   TF-IDF vector `x_i` per movie, so rare shared features (a director, a specific
+   tag) count more than common ones (a genre like Drama).
+2. **User profile.** The liked movies' vectors are averaged into one profile
+   vector `p`. For liked titles every movie counts equally. For a rating history,
+   only movies rated 4.0 or higher are used, weighted by how strongly they were
+   liked:
+
+   ```text
+   weight       = rating - 3        (4 stars -> 1, 5 stars -> 2)
+   user profile = weighted average of the liked movies' vectors
+   ```
+
+3. **Nearest neighbours.** `sklearn.neighbors.NearestNeighbors(metric="cosine")`
+   finds the movies closest to `p`. Similarity is `1 - distance`.
+4. **Filtering.** Movies the user has already seen or entered, movies with fewer
+   than 100 IMDb votes (`--min-votes`), and movies without a title are removed.
+5. **Re-ranking.** Among similar movies, better-received ones rank higher:
+
+   ```text
+   score = cosine similarity × (0.70 + 0.30 × IMDb rating / 10)
+   ```
+
+   The multiplier only ranges from 0.73 to 1.00, so the content match stays
+   dominant.
+
+The recommender uses only the per-movie catalog. An earlier version joined the
+features onto every one of the ~32M ratings (`interactions.csv`, still available
+via `python -m movie_recommender.data.data_display --build-interactions`). That
+file repeats every movie's features on each rating and grows to hundreds of GB,
+so it isn't needed.
+
+---
+
+## Evaluation
+
+### Held-out test
+
+`evaluate.py` measures how well the recommender predicts movies a user actually
+liked:
+
+1. sample MovieLens users (default 1,000, each with at least 20 ratings and 10
+   ratings of 4.0 or higher)
+2. hide a random 20% of each user's ratings
+3. build the profile from the other 80%
+4. check whether the hidden movies rated 4.0 or higher appear in the top-K list
+
+The split is seeded per user (`--seed`), so runs are reproducible.
+
+```bash
+python -m movie_recommender.evaluation.evaluate                 # content model + popularity and random baselines
+python -m movie_recommender.evaluation.evaluate --reuse-split   # same split, skips re-reading ratings.csv
+python -m movie_recommender.evaluation.evaluate --n-users 200   # quicker run
 ```
 
-Metrics at K = 10, 20, 50: hit rate, precision, recall, NDCG, MRR, genre
-diversity (mean pairwise Jaccard distance) and catalog coverage, with 95%
-bootstrap confidence intervals over users. The content model and both
-baselines are scored against the same hidden movies.
+**Metrics**, at K = 10, 20 and 50, with 95% bootstrap confidence intervals over
+users:
 
-To avoid leakage, the popularity baseline counts ratings without the hidden
-rows, and the item tags are rebuilt from `tags.csv` without the sampled
-users' tags. Results go to `evaluation_results/` (`summary.csv`,
-`per_user.csv`, `split.csv`, and a plot if matplotlib is installed).
+- hit rate, precision, recall, NDCG, MRR
+- genre diversity (mean pairwise Jaccard distance)
+- catalog coverage
+
+The content model and both baselines are scored against the same hidden movies.
+
+**Avoiding leakage:** the popularity baseline counts ratings without the hidden
+rows, and item tags are rebuilt from `tags.csv` without the sampled users' tags.
+
+**Output** goes to `evaluation_results/`: `summary.csv`, `per_user.csv`,
+`split.csv`, `run_info.json`, and `metrics_vs_k.png` if matplotlib is installed.
+
+### Data pipeline validation
+
+```bash
+python -m movie_recommender.evaluation.pipeline_validation
+```
+
+This checks the merged catalog for unique keys, row multiplication across merges,
+and missing fields. It also runs synthetic tests for duplicate or missing keys,
+and writes a JSON report to `evaluation_results/`.
+
+---
+
+## Project structure
+
+```text
+.
+├── app.py                          # Streamlit entry point (runs movie_recommender/ui/app.py)
+├── movie_recommender/
+│   ├── paths.py                    # shared paths to the data and results folders
+│   ├── model/
+│   │   └── content_recommender.py  # TF-IDF features, profiles, cosine KNN, ranking
+│   ├── cli/
+│   │   ├── recommender_cli.py      # command-line recommender
+│   │   └── demo.py                 # preset taste profiles
+│   ├── ui/
+│   │   ├── app.py                  # Streamlit Movie Web page
+│   │   └── movie_web.py            # graph and layout logic (testable without Streamlit)
+│   ├── evaluation/
+│   │   ├── evaluate.py             # held-out evaluation with baselines
+│   │   └── pipeline_validation.py  # data merge validation
+│   └── data/
+│       ├── setup_data.py           # download, verify and build the datasets
+│       └── data_display.py         # print samples of the raw datasets
+├── tests/                          # unit tests (unittest)
+├── notebooks/
+│   └── merge_movielens_imdb.ipynb  # exploratory version of the MovieLens + IMDb merge
+├── recommender_data/               # datasets (created by setup; not in git)
+├── evaluation_results/             # evaluation output (not in git)
+└── requirements.txt
+```
+
+---
+
+## Running the tests
+
+```bash
+python -m unittest -v                         # all tests
+python -m unittest tests.test_evaluate -v     # one test file
+```
+
+The tests use small synthetic catalogs, so they need neither the datasets nor an
+internet connection. They report pass/fail; they don't print recommendation
+tables.
+
+---
+
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| `No module named movie_recommender` | Run commands from the project root, using `python -m ...` |
+| `streamlit` or `pip` not found | Activate the virtual environment and use `python -m streamlit` / `python -m pip` |
+| PowerShell won't run `Activate.ps1` | `Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned` |
+| The app says the movie catalog is missing | Run `python -m movie_recommender.data.setup_data` (without `--skip-build`) |
+| A download failed or was interrupted | Run the setup command again: it resumes and re-verifies |
+| A title isn't found | Check the spelling, or add the year: `--like "Dune (1984)"` |
+
+---
+
+## Data sources and licences
+
+- **MovieLens 32M**, GroupLens Research, University of Minnesota:
+  <https://grouplens.org/datasets/movielens/32m/>. It may be redistributed only
+  under its usage licence (see `recommender_data/movielens/ml-32m/README.txt`).
+- **IMDb non-commercial datasets**: <https://developer.imdb.com/non-commercial-datasets/>.
+  They are for personal and non-commercial use only.
+
+For these reasons the data is downloaded by `setup_data` rather than committed to
+this repository. If you need to download it by hand, the files are:
+
+- `https://files.grouplens.org/datasets/movielens/ml-32m.zip`, extracted into `recommender_data/movielens/`
+- `https://datasets.imdbws.com/title.basics.tsv.gz`, `title.ratings.tsv.gz` and
+  `title.crew.tsv.gz`, saved into `recommender_data/imdb/`
+
+Then run `python -m movie_recommender.data.setup_data`, which skips the files you
+already have and builds the catalog.
