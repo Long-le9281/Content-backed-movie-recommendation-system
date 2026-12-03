@@ -233,12 +233,17 @@ python -m streamlit run app.py
 The Streamlit app shows recommendations as a web of movies instead of a table.
 It reads only `recommender_data/movie_features.csv`.
 
-- **Search** for a title in the sidebar and choose **Set as center movie**. That
-  movie becomes the centre of the web, linked to its recommendations.
-- **Click a movie** to see its details, its similarity to the centre, and the
+- **Search** for a title in the sidebar and choose **Add to liked movies**. Add
+  as many as you like: the star in the middle is your taste profile, the mean
+  TF-IDF vector of the liked movies, linked to them (dashed) and to the movies
+  recommended from it. **Start over with only this movie** replaces them.
+- **Load a preset** (horror fan, Nolan fan, rom-com, Ghibli, ...) to start from
+  a ready-made set of liked movies.
+- **Click a movie** to see its details, its similarity to your profile, and the
   TF-IDF terms it shares with each linked movie.
-- **Expand** adds that movie's nearest neighbours, **Set as center** rebuilds the
-  web around it, and **Remove** prunes it. **Reset** clears the web.
+- **Expand** adds that movie's nearest neighbours, **Like** adds it to your
+  profile, **Set as center** starts a new web with it as the only liked movie,
+  and **Remove** prunes it. **Reset** clears the web.
 - Sliders set how many recommendations to show (up to 200), the neighbours added
   per expansion, the minimum similarity for a link, and the IMDb vote threshold.
 - The **Top 5 recommendations** chart and the **Why these movies?** panel

@@ -1,11 +1,13 @@
-"""Explore recommendations from one selected movie as an interactive web.
+"""Explore the content-based recommender as an interactive web of movies.
 
 Run from the project root (the root app.py launches this page):
     python -m streamlit run app.py
 
-The selected movie sits at the center of its profile and links to the
-recommended movies. Click any movie to see why it is linked, expand its nearest
-neighbours, use it as the new center, or remove it.
+The star in the middle is your taste profile (the mean TF-IDF vector of the
+movies you like, added one by one or from a preset). It links to those movies
+(dashed) and to the movies recommended from it. Click any movie to see why it
+is linked, expand its nearest neighbours, like it, make it the only center
+movie, or remove it.
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ import pandas as pd
 import streamlit as st
 from st_cytoscape import cytoscape
 
+from movie_recommender.cli.demo import PRESETS
 from movie_recommender.model.content_recommender import ContentRecommender, is_informative_term
 from movie_recommender.ui.movie_web import (
     GENRE_COLOURS,
@@ -36,7 +39,7 @@ from movie_recommender.cli.recommender_cli import (
 
 CROWDED_NODES = 250
 KIND_TEXT = {
-    "seed": "The selected center movie",
+    "seed": "One of your liked movies",
     "rec": "Recommended from your profile",
     "neighbour": "Found by expanding the web",
 }
@@ -102,6 +105,27 @@ STYLESHEET = [
     },
     {"selector": "edge.rec-link", "style": {"line-color": "#c8a24a"}},
     {"selector": "node:selected", "style": {"border-width": 4, "border-color": "#ff4b4b"}},
+    {
+        # Similarity rings: empty circles behind everything, labelled at the top.
+        # "events: no" lets clicks pass through to the movies underneath.
+        "selector": "node.ring",
+        "style": {
+            "shape": "ellipse",
+            "width": "data(size)",
+            "height": "data(size)",
+            "background-opacity": 0,
+            "border-width": 1,
+            "border-style": "dashed",
+            "border-color": "#c3c9d2",
+            "label": "data(label)",
+            "font-size": 10,
+            "color": "#8a94a3",
+            "text-valign": "top",
+            "text-margin-y": -2,
+            "z-index": 0,
+            "events": "no",
+        },
+    },
 ]
 
 state = st.session_state
@@ -126,7 +150,7 @@ def get_catalog(_model: ContentRecommender) -> pd.DataFrame:
 def init_state() -> None:
     defaults = {
         "movie_web": MovieWeb(),
-        "seeds": [],  # Contains at most the selected center movie.
+        "seeds": [],  # liked movie IDs that make up the profile
         "positions": {},
         "selected": None,  # Cytoscape element ID
         "last_value": None,  # last selection the graph component reported
@@ -136,20 +160,14 @@ def init_state() -> None:
     for name, value in defaults.items():
         if name not in state:
             state[name] = value
-    if len(state.seeds) > 1:
-        state.seeds = state.seeds[:1]
-        state.movie_web.reset()
-        state.positions = {}
-        state.core_key = None
-        state.top_recs = []
 
 
 # --- profile and web updates ------------------------------------------------
 
 
 def profile_inputs() -> tuple[list[Any], list[float] | None]:
-    """Return the single movie used to build the recommendation profile."""
-    return list(state.seeds[:1]), None
+    """Liked movie IDs that make up the profile (equally weighted, no ratings)."""
+    return list(state.seeds), None
 
 
 def build_profile(model: ContentRecommender):
@@ -226,18 +244,38 @@ def start_over() -> None:
 # --- button callbacks (run before the script, so the page shows the result) ---
 
 
+def add_seed(movie_id: Any) -> None:
+    """Add a movie to the liked movies; the profile becomes the mean of all of them."""
+    movie_id = int(movie_id)
+    if movie_id not in state.seeds:
+        state.seeds.append(movie_id)
+    state.selected = str(movie_id)
+
+
 def set_center(movie_id: Any) -> None:
+    """Start a new web with this movie as the only liked movie."""
     start_over()
     state.seeds = [int(movie_id)]
     state.selected = str(movie_id)
 
 
+def load_preset(model: ContentRecommender, name: str | None) -> None:
+    if name is None:
+        return
+    try:
+        seeds = model.movie_ids_for_titles(PRESETS[name]["titles"])
+    except ValueError as error:
+        st.toast(str(error))
+        return
+    start_over()
+    state.seeds = list(dict.fromkeys(int(movie_id) for movie_id in seeds))
+
+
 def remove_movie(movie_id: Any) -> None:
     if movie_id in state.seeds:
-        start_over()
-    else:
-        state.movie_web.remove_node(movie_id)
-        state.selected = None
+        state.seeds.remove(movie_id)
+    state.movie_web.remove_node(movie_id)
+    state.selected = None
 
 
 def expand(model: ContentRecommender, movie_id: Any, k: int, min_score: float) -> None:
@@ -265,8 +303,7 @@ def sidebar(model: ContentRecommender, catalog: pd.DataFrame) -> tuple[int, int,
         st.header("Movie Web")
         st.caption("A web of similar movies from the TF-IDF / KNN recommender.")
 
-        st.subheader("Choose one movie")
-        st.caption("Choosing another movie replaces the current center.")
+        st.subheader("Movies you like")
         query = st.text_input("Search titles", placeholder="e.g. Alien").strip()
         if query:
             titles = catalog["primaryTitle"].astype(str)
@@ -279,12 +316,35 @@ def sidebar(model: ContentRecommender, catalog: pd.DataFrame) -> tuple[int, int,
                     "Matches", hits.index.tolist(), format_func=lambda m: movie_label(catalog, m)
                 )
                 st.button(
-                    "Set as center movie",
-                    on_click=set_center,
+                    "Add to liked movies",
+                    on_click=add_seed,
                     args=(pick,),
                     type="primary",
                     use_container_width=True,
+                    help="Keeps your other liked movies; the profile is their average.",
                 )
+                st.button(
+                    "Start over with only this movie",
+                    on_click=set_center,
+                    args=(pick,),
+                    use_container_width=True,
+                )
+
+        preset = st.selectbox(
+            "…or start from a preset",
+            list(PRESETS),
+            index=None,
+            placeholder="Choose a preset",
+            format_func=lambda name: name.replace("_", " "),
+        )
+        st.button(
+            "Load preset",
+            on_click=load_preset,
+            args=(model, preset),
+            disabled=preset is None,
+            use_container_width=True,
+            help="Replaces the current web with the preset's liked movies.",
+        )
 
         st.subheader("Web settings")
         ring = st.slider(
@@ -338,7 +398,7 @@ def show_movie(model, catalog, profile, movie_id, k, min_score) -> None:
     if isinstance(tconst, str) and tconst:
         st.markdown(f"[Open on IMDb ↗](https://www.imdb.com/title/{tconst}/)")
 
-    expand_col, center_col, remove_col = st.columns(3)
+    expand_col, like_col = st.columns(2)
     expand_col.button(
         "Expand",
         on_click=expand,
@@ -347,12 +407,22 @@ def show_movie(model, catalog, profile, movie_id, k, min_score) -> None:
         use_container_width=True,
         help=f"Add this movie's {k} nearest neighbours to the web.",
     )
+    like_col.button(
+        "Like",
+        on_click=add_seed,
+        args=(movie_id,),
+        disabled=kind == "seed",
+        use_container_width=True,
+        help="Add it to your liked movies.",
+    )
+    center_col, remove_col = st.columns(2)
     center_col.button(
         "Set as center",
         on_click=set_center,
         args=(movie_id,),
-        disabled=kind == "seed",
+        disabled=state.seeds == [movie_id],
         use_container_width=True,
+        help="Start a new web with this as your only liked movie.",
     )
     remove_col.button("Remove", on_click=remove_movie, args=(movie_id,), use_container_width=True)
 
@@ -360,7 +430,7 @@ def show_movie(model, catalog, profile, movie_id, k, min_score) -> None:
     for other, score in web.links_of(movie_id)[:12]:
         if other == YOU:
             if kind == "seed":
-                st.markdown(f"**Your taste profile** · {score:.2f} · selected as center")
+                st.markdown(f"**Your taste profile** · {score:.2f} · you liked this")
             elif profile is not None:
                 st.markdown(
                     link_line("Your taste profile", score, model.explain_match(profile, movie_id))
@@ -372,8 +442,10 @@ def show_movie(model, catalog, profile, movie_id, k, min_score) -> None:
 
 
 def show_profile(catalog: pd.DataFrame) -> None:
-    st.subheader("Selected movie profile")
-    st.write(f"Recommendations are based on **{movie_label(catalog, state.seeds[0])}**.")
+    st.subheader("Your taste profile")
+    st.write("The mean TF-IDF vector of these movies:")
+    for movie_id in state.seeds:
+        st.markdown(f"- {movie_label(catalog, movie_id)}")
 
 
 def details(model, catalog, profile, k, min_score) -> None:
@@ -409,7 +481,7 @@ def top_recommendations(catalog: pd.DataFrame) -> None:
     with st.expander("Top 5 recommendations", expanded=True):
         top = state.top_recs[:5]
         if not top:
-            st.caption("Choose a movie to get recommendations.")
+            st.caption("Add liked movies to get recommendations.")
             return
         chart = pd.DataFrame(
             {
@@ -430,7 +502,7 @@ def top_recommendations(catalog: pd.DataFrame) -> None:
 def why_these(model: ContentRecommender, profile) -> None:
     with st.expander("Why these movies? Top features in your profile"):
         if profile is None:
-            st.caption("Choose a movie first.")
+            st.caption("Add some liked movies first.")
         else:
             terms = model.top_profile_terms(profile, k=60)
             terms = terms[terms["term"].map(is_informative_term)].copy()
@@ -465,7 +537,7 @@ def main() -> None:
     if not web.nodes:
         st.title("Movie Web")
         st.info(
-            "Search for a movie in the sidebar and set it as the center to start your web. "
+            "Search for a movie you like in the sidebar (or load a preset) to start your web. "
             "Then click movies to see why they're linked and expand their neighbours."
         )
         return
@@ -498,7 +570,8 @@ def main() -> None:
         movie_count = len(web.nodes) - (YOU in web.nodes)
         st.caption(
             f"{movie_count} movies · {len(web.edges)} links · "
-            "link length = (1 − cosine similarity)⁵ (shorter and thicker = more similar)"
+            "link length = (1 − cosine similarity)² (shorter and thicker = more similar) · "
+            "the rings around You mark similarity 0.9, 0.8, …"
             + (" · getting crowded: try Remove or Reset" if movie_count > CROWDED_NODES else "")
         )
     with detail_col:

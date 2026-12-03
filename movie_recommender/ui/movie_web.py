@@ -4,9 +4,10 @@ The web has one ``you`` node (the taste profile), the liked ``seed`` movies, the
 ``rec`` movies recommended from the profile, and ``neighbour`` movies added by
 expanding a node. Edges are undirected and carry a cosine similarity.
 
-On screen, link length is a fixed monotonic transform of cosine distance,
-times a fixed scale. Raising the distance to the fifth power spreads the
-visual layout while keeping more-similar movies closer.
+On screen, link length is the squared cosine distance, (1 - cosine
+similarity) ** 2, times a fixed scale, so a length means the same similarity
+in every web. Labelled rings around You mark similarity 0.9, 0.8, ..., so any
+movie's similarity to the profile can be read straight off the graph.
 """
 
 from __future__ import annotations
@@ -20,7 +21,16 @@ import pandas as pd
 
 YOU = "you"
 PIXELS_PER_UNIT = 1500.0  # screen length of transformed distance 1.0
-LAYOUT_DISTANCE_POWER = 5.0
+# Link length is (1 - cosine similarity) ** power. Squaring spreads the
+# recommendation ring (similarity ~0.2-0.4) about twice as much as plain
+# cosine distance, while liked movies (cosine distance ~0.3-0.45 from their
+# average) still keep clear of the star and each other; powers of 3 and up
+# pile them on top of it. The similarity rings use the same mapping, so any
+# length can still be read off as a similarity.
+LAYOUT_DISTANCE_POWER = 2.0
+# Faint circles around You, labelled with the similarity they mark.
+RING_SIMILARITIES = (0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2, 0.1, 0.0)
+RING_PREFIX = "ring-"
 _ANGLES = [2 * math.pi * step / 72 for step in range(72)]
 _ENOUGH_ROOM = 0.3  # clearance beyond this does not make a spot any better
 
@@ -58,7 +68,7 @@ def distance(similarity: float) -> float:
 
 
 def layout_distance(similarity: float) -> float:
-    """Visually spread cosine distances while preserving their order."""
+    """On-screen length, in units, for a link with this cosine similarity."""
     return distance(similarity) ** LAYOUT_DISTANCE_POWER
 
 
@@ -249,7 +259,7 @@ class MovieWeb:
         grabbable, since moving one would break what its distances mean.
         """
         positions = positions or {}
-        elements = []
+        elements = self._rings(positions, scale)
         for node, kind in self.nodes.items():
             if node == YOU:
                 data = {"id": YOU, "label": "You", "genre": "", "colour": "#222222"}
@@ -287,3 +297,38 @@ class MovieWeb:
                 }
             )
         return elements
+
+    def _rings(self, positions: dict[Any, tuple[float, float]], scale: float) -> list[dict]:
+        """Similarity rings centred on You, out to just past the farthest movie.
+
+        Each ring is a node drawn as an empty circle whose radius is the link
+        length for its similarity. Rings can't be selected or dragged, and the
+        stylesheet passes clicks through them.
+        """
+        if YOU not in positions:
+            return []
+        cx, cy = positions[YOU]
+        farthest = max(
+            (math.dist(positions[YOU], positions[node]) for node in self.nodes if node in positions),
+            default=0.0,
+        )
+        rings = []
+        for similarity in RING_SIMILARITIES:
+            radius = layout_distance(similarity)
+            rings.append(
+                {
+                    "data": {
+                        "id": f"{RING_PREFIX}{similarity:.1f}",
+                        "label": f"similarity {similarity:.1f}",
+                        "colour": "#ffffff",  # the base node style maps this; rings are unfilled
+                        "size": round(2 * radius * scale, 1),
+                    },
+                    "classes": "ring",
+                    "position": {"x": round(cx * scale, 1), "y": round(cy * scale, 1)},
+                    "selectable": False,
+                    "grabbable": False,
+                }
+            )
+            if radius >= farthest:
+                break  # one ring beyond the farthest movie is enough
+        return rings

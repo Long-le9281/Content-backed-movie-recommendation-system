@@ -174,20 +174,53 @@ class MovieWebTests(unittest.TestCase):
         self.assertEqual(distance(1.2), 0.0)
         self.assertEqual(distance(-0.1), 1.0)
 
-    def test_layout_distance_stretches_lower_similarities_monotonically(self) -> None:
-        self.assertAlmostEqual(layout_distance(0.2), 0.8**LAYOUT_DISTANCE_POWER)
+    def test_layout_distance_is_squared_cosine_distance(self) -> None:
+        self.assertEqual(LAYOUT_DISTANCE_POWER, 2.0)
+        self.assertAlmostEqual(layout_distance(0.2), 0.8**2)
         self.assertAlmostEqual(layout_distance(1.0), 0.0)
         self.assertGreater(layout_distance(0.2), layout_distance(0.3))
-        self.assertGreater(
-            layout_distance(0.2) - layout_distance(0.3),
-            distance(0.2) - distance(0.3),
+
+    def test_rings_mark_similarity_around_you(self) -> None:
+        web = MovieWeb()
+        web.set_core([(1, 0.6), (2, 0.55)], [(3, 0.25), (4, 0.3)])
+        positions = web.layout()
+
+        rings = [e for e in web.to_cytoscape(CATALOG, positions) if e.get("classes") == "ring"]
+
+        # Inner to outer, stopping at the first ring beyond the farthest movie
+        # (similarity 0.25 -> length 0.75**2, so the 0.2 ring is the last).
+        self.assertEqual(
+            [ring["data"]["label"] for ring in rings],
+            [f"similarity {s}" for s in ("0.9", "0.8", "0.7", "0.6", "0.5", "0.4", "0.3", "0.2")],
         )
+        for ring in rings:
+            similarity = float(ring["data"]["label"].split()[-1])
+            self.assertEqual(ring["position"], {"x": 0.0, "y": 0.0})
+            self.assertAlmostEqual(
+                ring["data"]["size"], 2 * (1 - similarity) ** 2 * PIXELS_PER_UNIT, places=0
+            )
+            self.assertFalse(ring["selectable"])
+            self.assertFalse(ring["grabbable"])
+        # Rings are decoration: clicking can never select one.
+        self.assertTrue(all(ring["data"]["id"] not in web.element_ids() for ring in rings))
+
+    def test_no_rings_without_a_profile(self) -> None:
+        web = MovieWeb()
+        web.add_node(1, "neighbour")
+        web.add_node(2, "neighbour")
+        web.add_edge(1, 2, 0.5)
+
+        elements = web.to_cytoscape(CATALOG, web.layout())
+
+        self.assertFalse(any(e.get("classes") == "ring" for e in elements))
 
     def test_to_cytoscape_builds_nodes_edges_and_selection(self) -> None:
         web = core_web()
         positions = web.layout()
 
-        elements = web.to_cytoscape(CATALOG, positions)
+        elements = [
+            e for e in web.to_cytoscape(CATALOG, positions) if e.get("classes") != "ring"
+        ]
 
         nodes = {e["data"]["id"]: e for e in elements if "source" not in e["data"]}
         edges = {e["data"]["id"]: e for e in elements if "source" in e["data"]}
