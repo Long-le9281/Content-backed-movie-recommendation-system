@@ -33,12 +33,14 @@ import hashlib
 import logging
 import os
 import shutil
+import ssl
 import sys
 import time
 import urllib.error
 import urllib.request
 import zipfile
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Sequence
 
@@ -94,12 +96,45 @@ class SetupError(Exception):
 # --------------------------------------------------------------------------
 
 
+@lru_cache(maxsize=1)
+def ssl_context() -> ssl.SSLContext:
+    """Trust the system's certificates plus the Mozilla CA bundle from certifi.
+
+    Python on Windows only sees root certificates that are already installed in
+    the Windows store, and Windows installs some roots only on demand (including
+    the emSign root that files.grouplens.org chains to). Without them a download
+    fails with "unable to get local issuer certificate". Adding certifi's bundle
+    fixes that while keeping certificate verification fully on.
+    """
+    context = ssl.create_default_context()
+    try:
+        import certifi
+    except ImportError:
+        LOG.debug("certifi is not installed; using the system certificates only.")
+        return context
+    context.load_verify_locations(cafile=certifi.where())
+    return context
+
+
 def _open(url: str, start: int = 0):
     headers = {"User-Agent": USER_AGENT}
     if start:
         headers["Range"] = f"bytes={start}-"
     request = urllib.request.Request(url, headers=headers)
-    return urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS)
+    return urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS, context=ssl_context())
+
+
+def _certificate_error(error: Exception) -> SetupError | None:
+    """A clear SetupError for a TLS certificate failure, which retrying won't fix."""
+    reason = getattr(error, "reason", error)
+    if not isinstance(reason, ssl.SSLCertVerificationError):
+        return None
+    return SetupError(
+        f"Could not verify the server's security certificate ({reason.verify_message}). "
+        "Run `python -m pip install --upgrade certifi` and try again. On a school or "
+        "work network that inspects HTTPS traffic, ask IT for its root certificate and "
+        "point the SSL_CERT_FILE environment variable at it."
+    )
 
 
 def _format_mb(n_bytes: int) -> str:
@@ -162,6 +197,9 @@ def download(url: str, dest: Path, sleep: Callable[[float], None] = time.sleep) 
                 raise SetupError(f"Could not download {url}: HTTP {error.code}.") from error
             last_error = error
         except (urllib.error.URLError, TimeoutError, ConnectionError, SetupError) as error:
+            certificate_error = _certificate_error(error)
+            if certificate_error is not None:
+                raise certificate_error from error
             last_error = error
         if attempt < MAX_ATTEMPTS:
             wait = 2 ** attempt

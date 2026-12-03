@@ -5,6 +5,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import io
+import ssl
 import tempfile
 import unittest
 import urllib.error
@@ -30,7 +31,7 @@ def fake_server(content: bytes, honour_range: bool = True):
     """Return an urlopen replacement serving ``content`` (with Range support)."""
     calls = []
 
-    def urlopen(request, timeout=None):
+    def urlopen(request, timeout=None, context=None):
         range_header = request.get_header("Range")
         calls.append(range_header)
         if range_header and honour_range:
@@ -82,6 +83,25 @@ class DownloadTests(unittest.TestCase):
             with self.assertRaises(setup_data.SetupError):
                 setup_data.download("https://example.test/f", self.tmp / "f.bin", sleep=sleeps.append)
         self.assertEqual(sleeps, [2, 4])
+
+    def test_certificate_error_fails_fast_with_advice(self):
+        cert_error = ssl.SSLCertVerificationError(1, "certificate verify failed")
+        cert_error.verify_message = "unable to get local issuer certificate"
+        error = urllib.error.URLError(cert_error)
+        with mock.patch("urllib.request.urlopen", side_effect=error) as urlopen:
+            with self.assertRaises(setup_data.SetupError) as raised:
+                setup_data.download("https://example.test/f", self.tmp / "f.bin", sleep=lambda s: None)
+        self.assertEqual(urlopen.call_count, 1)
+        self.assertIn("certifi", str(raised.exception))
+
+    def test_downloads_verify_certificates_with_certifi_bundle(self):
+        context = setup_data.ssl_context()
+        self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(context.check_hostname)
+        urlopen, _ = fake_server(b"x")
+        with mock.patch("urllib.request.urlopen", side_effect=urlopen) as patched:
+            setup_data.download("https://example.test/f", self.tmp / "f.bin")
+        self.assertIs(patched.call_args.kwargs["context"], context)
 
     def test_client_error_is_not_retried(self):
         error = urllib.error.HTTPError("https://example.test/f", 404, "Not Found", {}, None)
