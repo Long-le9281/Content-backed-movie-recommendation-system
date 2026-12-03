@@ -14,7 +14,7 @@ import pandas as pd
 
 from content_recommender import ContentRecommender
 from data_display import build_interaction_dataframe
-from recommender_cli import main as recommender_cli_main
+from recommender_cli import load_user_ratings, main as recommender_cli_main
 
 
 class ContentRecommenderTests(unittest.TestCase):
@@ -59,6 +59,34 @@ class ContentRecommenderTests(unittest.TestCase):
         self.assertEqual(len(recommendations), 2)
         self.assertNotIn("Low Vote Candidate", recommendations["primaryTitle"].tolist())
         self.assertNotIn("The Shining", recommendations["primaryTitle"].tolist())
+
+    def test_imdb_rating_breaks_similarity_ties_without_changing_columns(self) -> None:
+        data = pd.DataFrame(
+            [
+                (1, "The Shining", "Horror,Drama", "haunted hotel", 10000, 7.8),
+                (2, "Low Rated Match", "Horror,Drama", "haunted hotel", 1000, 3.0),
+                (3, "High Rated Match", "Horror,Drama", "haunted hotel", 1000, 9.0),
+            ],
+            columns=[
+                "movieId",
+                "primaryTitle",
+                "genres_imdb",
+                "grouped_tags",
+                "numVotes",
+                "averageRating",
+            ],
+        )
+        recommender = ContentRecommender(data=data)
+
+        recommendations = recommender.get_top_n_recommendations_for_titles(
+            ["The Shining"], n=2
+        )
+
+        self.assertEqual(recommendations.iloc[0]["primaryTitle"], "High Rated Match")
+        self.assertEqual(
+            recommendations.columns.tolist(),
+            ["primaryTitle", "genres_imdb", "Similarity_Score"],
+        )
 
     def test_title_profile_uses_two_liked_titles_and_excludes_them(self) -> None:
         recommender = ContentRecommender(data=self.data, min_votes=100)
@@ -198,6 +226,91 @@ class ContentRecommenderTests(unittest.TestCase):
         self.assertTrue((terms["weight"] > 0).all())
         self.assertIn("director_nm_director_a", recommender.top_profile_terms(profile, k=50)["term"].tolist())
 
+    def test_neighbours_exclude_self_and_low_votes_and_include_ids(self) -> None:
+        recommender = ContentRecommender(data=self.data, min_votes=100)
+
+        neighbours = recommender.neighbours(1, k=10)
+
+        self.assertEqual(
+            neighbours.columns.tolist(),
+            ["movieId", "primaryTitle", "genres_imdb", "Similarity_Score", "Cosine_Similarity"],
+        )
+        self.assertNotIn(1, neighbours["movieId"].tolist())
+        self.assertNotIn(6, neighbours["movieId"].tolist())
+        # Candidate shares genres, tag, director, and writer with The Shining.
+        self.assertEqual(neighbours.iloc[0]["movieId"], 5)
+        self.assertTrue(neighbours["Similarity_Score"].is_monotonic_decreasing)
+
+    def test_similarities_are_plain_cosine(self) -> None:
+        recommender = ContentRecommender(data=self.data)
+        shining = recommender.movie_vector(1)
+
+        similarities = recommender.similarities(shining, [1, 5, 3])
+
+        self.assertAlmostEqual(similarities[0], 1.0)
+        self.assertGreater(similarities[1], similarities[2])
+        self.assertEqual(len(recommender.similarities(shining, [])), 0)
+
+    def test_neighbours_report_cosine_similarity_without_rating_blend(self) -> None:
+        data = self.data.assign(averageRating=[9.0, 2.0, 5.0, 8.0, 3.0, 6.0, 7.0])
+        recommender = ContentRecommender(data=data, min_votes=100)
+
+        neighbours = recommender.neighbours(1, k=3)
+
+        expected = recommender.similarities(
+            recommender.movie_vector(1), neighbours["movieId"].tolist()
+        )
+        np.testing.assert_allclose(neighbours["Cosine_Similarity"], expected)
+        self.assertTrue(neighbours["Cosine_Similarity"].between(0, 1).all())
+        # The ranking score includes the IMDb-rating blend, so it is lower.
+        self.assertTrue((neighbours["Similarity_Score"] < neighbours["Cosine_Similarity"]).all())
+
+    def test_neighbours_reject_unknown_movie_id(self) -> None:
+        recommender = ContentRecommender(data=self.data)
+
+        with self.assertRaisesRegex(ValueError, "Movie ID 999 was not found"):
+            recommender.neighbours(999)
+
+    def test_explain_pair_lists_shared_terms_only(self) -> None:
+        recommender = ContentRecommender(data=self.data)
+
+        shared = recommender.explain_pair(1, 5)
+
+        self.assertIn("psychological", shared)
+        self.assertIn("director_nm_director_a", shared)
+        self.assertEqual(recommender.explain_pair(3, 4), [])
+
+    def test_explanations_skip_stop_words_and_numbers(self) -> None:
+        data = self.data.copy()
+        data.loc[data["movieId"].isin([1, 5]), "grouped_tags"] = "reference to the hotel, afi 100"
+        recommender = ContentRecommender(data=data)
+
+        shared = recommender.explain_pair(1, 5, k=20)
+
+        self.assertIn("hotel", shared)
+        self.assertIn("afi", shared)
+        for noise in ("reference", "to", "the", "100"):
+            self.assertNotIn(noise, shared)
+
+    def test_explain_match_uses_profile_terms(self) -> None:
+        recommender = ContentRecommender(data=self.data)
+        profile = recommender.build_profile_from_movie_ids([1, 4])
+
+        shared = recommender.explain_match(profile, 7, k=10)
+
+        self.assertIn("identity", shared)
+        self.assertIn("writer_nm_writer_d", shared)
+        self.assertNotIn("lighthouse", shared)
+
+    def test_movie_ids_for_titles_resolves_duplicates_and_years(self) -> None:
+        recommender = ContentRecommender(data=self.data)
+
+        movie_ids = recommender.movie_ids_for_titles(
+            ["The Lighthouse", "The Shining", "The Lighthouse (1937)", "The Shining"]
+        )
+
+        self.assertEqual(movie_ids, [2, 1, 3])
+
     def test_cli_ratings_file_shows_profile_and_recommendations(self) -> None:
         catalog = self.data.drop(columns=["userId", "rating"])
         with tempfile.TemporaryDirectory() as temporary_directory:
@@ -226,6 +339,75 @@ class ContentRecommenderTests(unittest.TestCase):
             )
 
         self.assertEqual(result, 2)
+
+    def test_ignore_missing_skips_unknown_movie_ids(self) -> None:
+        recommender = ContentRecommender(data=self.data)
+
+        lenient = recommender.build_profile_from_movie_ids(
+            [1, 999, 4], [5.0, 5.0, 4.0], ignore_missing=True
+        )
+        known_only = recommender.build_profile_from_movie_ids([1, 4], [5.0, 4.0])
+
+        np.testing.assert_allclose(lenient.toarray(), known_only.toarray())
+
+    def test_load_user_ratings_reads_one_user_across_chunks(self) -> None:
+        ratings = pd.DataFrame(
+            {
+                "userId": [1, 1, 2, 2, 2, 3, 3],
+                "movieId": [10, 11, 1, 4, 5, 10, 11],
+                "rating": [3.0, 4.0, 5.0, 4.5, 2.0, 1.0, 1.0],
+                "timestamp": [0] * 7,
+            }
+        )
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            path = Path(temporary_directory) / "ratings.csv"
+            ratings.to_csv(path, index=False)
+            sorted_result = load_user_ratings(path, "2", chunk_size=2)
+            ratings.iloc[::-1].to_csv(path, index=False)
+            unsorted_result = load_user_ratings(
+                path, "2", chunk_size=2, assume_sorted=False
+            )
+
+            with self.assertRaisesRegex(ValueError, "User 42 was not found"):
+                load_user_ratings(path, "42", chunk_size=2, assume_sorted=False)
+
+        self.assertEqual(sorted_result, ([1, 4, 5], [5.0, 4.5, 2.0]))
+        self.assertEqual(sorted(zip(*unsorted_result)), [(1, 5.0), (4, 4.5), (5, 2.0)])
+
+    def test_cli_user_id_joins_movielens_ratings_with_catalog(self) -> None:
+        catalog = self.data.drop(columns=["userId", "rating"])
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            catalog_path = Path(temporary_directory) / "movie_features.csv"
+            ratings_path = Path(temporary_directory) / "ratings.csv"
+            catalog.to_csv(catalog_path, index=False)
+            pd.DataFrame(
+                {
+                    "userId": [7, 7, 7, 8],
+                    "movieId": [1, 4, 999, 2],
+                    "rating": [5.0, 4.5, 5.0, 5.0],
+                    "timestamp": [0, 0, 0, 0],
+                }
+            ).to_csv(ratings_path, index=False)
+            output = io.StringIO()
+
+            with redirect_stdout(output):
+                result = recommender_cli_main(
+                    [
+                        str(catalog_path),
+                        "--user-id",
+                        "7",
+                        "--movielens-ratings",
+                        str(ratings_path),
+                        "-n",
+                        "3",
+                    ]
+                )
+
+        self.assertEqual(result, 0)
+        printed = output.getvalue()
+        self.assertIn("Candidate", printed)
+        self.assertNotIn("The Shining", printed)
+        self.assertNotIn("American Psycho", printed)
 
     def test_cli_accepts_catalog_without_ratings_for_title_queries(self) -> None:
         catalog = self.data.drop(columns=["userId", "rating"]).rename(
