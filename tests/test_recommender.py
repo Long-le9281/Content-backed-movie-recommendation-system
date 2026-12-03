@@ -12,9 +12,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from content_recommender import ContentRecommender
-from data_display import build_interaction_dataframe
-from recommender_cli import load_user_ratings, main as recommender_cli_main
+from movie_recommender.model.content_recommender import ContentRecommender
+from movie_recommender.data.data_display import build_interaction_dataframe
+from movie_recommender.cli.recommender_cli import load_user_ratings, main as recommender_cli_main
 
 
 class ContentRecommenderTests(unittest.TestCase):

@@ -6,9 +6,9 @@ hidden movies the user rated 4.0 or higher are the ground truth. The same split
 is scored for a popularity baseline and a random baseline.
 
 Examples:
-    python evaluate.py                          # 1000 users, content + baselines
-    python evaluate.py --n-users 200            # quicker run
-    python evaluate.py --reuse-split            # skip re-reading ratings.csv
+    python -m movie_recommender.evaluation.evaluate                          # 1000 users, content + baselines
+    python -m movie_recommender.evaluation.evaluate --n-users 200            # quicker run
+    python -m movie_recommender.evaluation.evaluate --reuse-split            # skip re-reading ratings.csv
 
 Outputs (in --out-dir, default evaluation_results/):
     split.csv        the sampled users' ratings, each marked train or test
@@ -30,12 +30,13 @@ from typing import Iterable, Sequence
 import numpy as np
 import pandas as pd
 
-from content_recommender import ContentRecommender
-from recommender_cli import DEFAULT_DATA_PATH, DEFAULT_RATINGS_PATH, load_recommender
+from movie_recommender.model.content_recommender import ContentRecommender
+from movie_recommender.cli.recommender_cli import DEFAULT_DATA_PATH, DEFAULT_RATINGS_PATH, load_recommender
+from movie_recommender.paths import RESULTS_DIR, TAGS_PATH
 
 
-DEFAULT_TAGS_PATH = DEFAULT_RATINGS_PATH.parent / "tags.csv"
-DEFAULT_OUT_DIR = Path(__file__).parent / "evaluation_results"
+DEFAULT_TAGS_PATH = TAGS_PATH
+DEFAULT_OUT_DIR = RESULTS_DIR
 LIKED_THRESHOLD = 4.0
 METRICS = ["hit_rate", "precision", "recall", "ndcg", "mrr", "diversity"]
 

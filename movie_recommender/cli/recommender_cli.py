@@ -1,9 +1,9 @@
 """Run content-based movie recommendations with the TF-IDF/KNN model.
 
 Examples:
-    python recommender_cli.py --user-id 123
-    python recommender_cli.py --like "The Shining" --like "The Lighthouse" --like "American Psycho"
-    python recommender_cli.py --ratings-file test_user_profile.csv --show-profile
+    python -m movie_recommender.cli.recommender_cli --user-id 123
+    python -m movie_recommender.cli.recommender_cli --like "The Shining" --like "The Lighthouse" --like "American Psycho"
+    python -m movie_recommender.cli.recommender_cli --ratings-file test_user_profile.csv --show-profile
 """
 
 from __future__ import annotations
@@ -14,13 +14,12 @@ from typing import Sequence
 
 import pandas as pd
 
-from content_recommender import ContentRecommender
+from movie_recommender.model.content_recommender import ContentRecommender
+from movie_recommender.paths import MOVIE_FEATURES_PATH, RATINGS_PATH
 
 
-DEFAULT_DATA_PATH = Path(__file__).parent / "recommender_data" / "movie_features.csv"
-DEFAULT_RATINGS_PATH = (
-    Path(__file__).parent / "recommender_data" / "movielens" / "ml-32m" / "ratings.csv"
-)
+DEFAULT_DATA_PATH = MOVIE_FEATURES_PATH
+DEFAULT_RATINGS_PATH = RATINGS_PATH
 RATINGS_CHUNK_SIZE = 2_000_000
 
 

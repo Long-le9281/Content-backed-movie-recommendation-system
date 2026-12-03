@@ -14,11 +14,11 @@ From a notebook or the Python shell:
 from __future__ import annotations
 
 '''
-python demo.py                       # every preset, then a summary table
-python demo.py horror_fan ghibli     # just these presets
-python demo.py --list                # show the presets
-python demo.py horror_fan --compare  # same profile at min_vostes 100 / 10k / 100k
-python demo.py --user-id 1           # a MovieLens user's history
+python -m movie_recommender.cli.demo                       # every preset, then a summary table
+python -m movie_recommender.cli.demo horror_fan ghibli     # just these presets
+python -m movie_recommender.cli.demo --list                # show the presets
+python -m movie_recommender.cli.demo horror_fan --compare  # same profile at min_vostes 100 / 10k / 100k
+python -m movie_recommender.cli.demo --user-id 1           # a MovieLens user's history
 '''
 
 import argparse
@@ -28,8 +28,8 @@ from typing import Sequence
 
 import pandas as pd
 
-from content_recommender import ContentRecommender
-from recommender_cli import (
+from movie_recommender.model.content_recommender import ContentRecommender
+from movie_recommender.cli.recommender_cli import (
     DEFAULT_DATA_PATH,
     DEFAULT_RATINGS_PATH,
     load_recommender,

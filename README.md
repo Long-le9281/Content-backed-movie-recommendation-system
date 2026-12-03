@@ -3,7 +3,7 @@
 Install the Python dependencies with `python -m pip install -r requirements.txt`.
 The MovieLens and IMDb files should be under `recommender_data/`. The recommender
 reads two files: the per-movie catalog
-`recommender_data/movie_features.csv` (built by `merge_movielens_imdb.ipynb`)
+`recommender_data/movie_features.csv` (built by `python -m movie_recommender.data.setup_data`, or by hand with `notebooks/merge_movielens_imdb.ipynb`)
 and, for `--user-id`, MovieLens `recommender_data/movielens/ml-32m/ratings.csv`.
 ## Setup
 
@@ -101,7 +101,7 @@ seen by the user are removed before selecting the top results.
 Recommend from a MovieLens user's rating history:
 
 ```text
-python recommender_cli.py --user-id 123 -n 10
+python -m movie_recommender.cli.recommender_cli --user-id 123 -n 10
 ```
 
 `--user-id` reads only that user's rows from MovieLens `ratings.csv` (in
@@ -117,7 +117,7 @@ this does not read any ratings file. The
 recommendation table is printed in the terminal:
 
 ```text
-python recommender_cli.py --like "The Shining" --like "American Psycho" -n 10
+python -m movie_recommender.cli.recommender_cli --like "The Shining" --like "American Psycho" -n 10
 ```
 
 The `--like` titles are treated as equally preferred. This matches the
@@ -134,7 +134,7 @@ is used. Every listed movie is excluded from the results. Add `--show-profile`
 to print the highest-weighted features of the profile vector:
 
 ```text
-python recommender_cli.py --ratings-file test_user_profile.csv --show-profile
+python -m movie_recommender.cli.recommender_cli --ratings-file test_user_profile.csv --show-profile
 ```
 
 `python -m unittest -v` runs assertions and reports pass/fail; it does not
@@ -193,9 +193,9 @@ rated 4.0 or higher appear in the top-K list. The split is seeded per user
 (`--seed`), so runs are reproducible.
 
 ```text
-python evaluate.py                         # content model + popularity and random baselines
-python evaluate.py --reuse-split           # same split, skips re-reading ratings.csv
-python -m unittest test_evaluate -v
+python -m movie_recommender.evaluation.evaluate                         # content model + popularity and random baselines
+python -m movie_recommender.evaluation.evaluate --reuse-split           # same split, skips re-reading ratings.csv
+python -m unittest tests.test_evaluate -v
 ```
 
 Metrics at K = 10, 20, 50: hit rate, precision, recall, NDCG, MRR, genre

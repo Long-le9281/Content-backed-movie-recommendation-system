@@ -14,7 +14,7 @@ from unittest import mock
 
 import pandas as pd
 
-import setup_data
+from movie_recommender.data import setup_data
 
 
 class FakeResponse(io.BytesIO):

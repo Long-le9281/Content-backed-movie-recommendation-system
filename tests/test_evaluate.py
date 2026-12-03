@@ -8,7 +8,7 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from evaluate import (
+from movie_recommender.evaluation.evaluate import (
     build_model,
     build_split,
     evaluate,

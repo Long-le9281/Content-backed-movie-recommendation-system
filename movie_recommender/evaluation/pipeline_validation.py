@@ -15,8 +15,10 @@ from typing import Iterable
 
 import pandas as pd
 
+from movie_recommender.paths import DATA_DIR, RESULTS_DIR
 
-DEFAULT_DATA_DIR = Path(__file__).resolve().parent / "recommender_data"
+
+DEFAULT_DATA_DIR = DATA_DIR
 
 
 def require_columns(frame: pd.DataFrame, required: Iterable[str], source: str) -> None:
@@ -205,7 +207,7 @@ def run_synthetic_validation() -> dict[str, object]:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Validate movie data merge integrity")
     parser.add_argument("--data-dir", type=Path, default=DEFAULT_DATA_DIR)
-    parser.add_argument("--output-dir", type=Path, default=Path(__file__).resolve().parent / "evaluation_results")
+    parser.add_argument("--output-dir", type=Path, default=RESULTS_DIR)
     args = parser.parse_args()
 
     real = run_real_validation(args.data_dir)

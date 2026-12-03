@@ -4,7 +4,7 @@ import unittest
 
 import pandas as pd
 
-from pipeline_validation import run_synthetic_validation, validate_unique_key
+from movie_recommender.evaluation.pipeline_validation import run_synthetic_validation, validate_unique_key
 
 
 class PipelineValidationTests(unittest.TestCase):

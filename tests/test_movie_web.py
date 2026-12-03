@@ -7,7 +7,7 @@ import unittest
 
 import pandas as pd
 
-from movie_web import (
+from movie_recommender.ui.movie_web import (
     GENRE_COLOURS,
     LAYOUT_DISTANCE_POWER,
     OTHER_COLOUR,

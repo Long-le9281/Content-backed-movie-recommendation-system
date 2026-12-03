@@ -1,10 +1,10 @@
 """Display small samples from the recommender datasets.
 
 Examples:
-    python data_display.py
-    python data_display.py --dataset movielens --rows 5
-    python data_display.py --dataset imdb --rows 3
-    python data_display.py --build-interactions
+    python -m movie_recommender.data.data_display
+    python -m movie_recommender.data.data_display --dataset movielens --rows 5
+    python -m movie_recommender.data.data_display --dataset imdb --rows 3
+    python -m movie_recommender.data.data_display --build-interactions
 """
 
 import argparse
@@ -14,6 +14,8 @@ from pathlib import Path
 from typing import Iterable, TextIO
 
 import pandas as pd
+
+from movie_recommender.paths import DATA_DIR
 
 
 MOVIELENS_FILES = (
@@ -205,7 +207,7 @@ def main() -> None:
     parser.add_argument(
         "--data-dir",
         type=Path,
-        default=Path(__file__).parent / "recommender_data",
+        default=DATA_DIR,
         help="Root directory containing the movielens and imdb folders.",
     )
     parser.add_argument(

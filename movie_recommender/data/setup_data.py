@@ -3,18 +3,18 @@
 This is the one setup step needed before running the recommender. It downloads
 the data from the official sources, verifies it, extracts it under
 ``recommender_data/``, and builds ``recommender_data/movie_features.csv`` with
-the same merge as ``merge_movielens_imdb.ipynb``.
+the same merge as ``notebooks/merge_movielens_imdb.ipynb``.
 
 Usage (from the project root):
     python -m pip install -r requirements.txt
-    python setup_data.py                  # download, verify, extract, build
+    python -m movie_recommender.data.setup_data    # download, verify, extract, build
     python -m streamlit run app.py
 
 Options:
-    python setup_data.py --only imdb      # one source only
-    python setup_data.py --force          # download again even if up to date
-    python setup_data.py --skip-build     # download only, no movie_features.csv
-    python setup_data.py --data-dir PATH  # put the data somewhere else
+    python -m movie_recommender.data.setup_data --only imdb      # one source only
+    python -m movie_recommender.data.setup_data --force          # download again
+    python -m movie_recommender.data.setup_data --skip-build     # no movie_features.csv
+    python -m movie_recommender.data.setup_data --data-dir PATH  # another data folder
 
 The script is safe to rerun: files that are already present and verified are
 skipped, and an interrupted download resumes where it stopped.
@@ -42,10 +42,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Sequence
 
+from movie_recommender.paths import DATA_DIR
+
 
 LOG = logging.getLogger("setup_data")
 
-DEFAULT_DATA_DIR = Path(__file__).resolve().parent / "recommender_data"
+DEFAULT_DATA_DIR = DATA_DIR
 USER_AGENT = "content-recommender-setup/1.0 (Python urllib)"
 CHUNK_SIZE = 1024 * 1024
 MAX_ATTEMPTS = 3
@@ -314,7 +316,7 @@ def setup_imdb(data_dir: Path, force: bool = False) -> None:
 
 
 # --------------------------------------------------------------------------
-# Building movie_features.csv (same merge as merge_movielens_imdb.ipynb)
+# Building movie_features.csv (same merge as notebooks/merge_movielens_imdb.ipynb)
 # --------------------------------------------------------------------------
 
 
@@ -328,7 +330,7 @@ def _read_imdb(path: Path, columns: Sequence[str]):
 def build_movie_features(data_dir: Path) -> Path:
     """Join MovieLens and IMDb into one row per movie and save movie_features.csv.
 
-    Mirrors sections 1-4 and 8 of merge_movielens_imdb.ipynb. The merges are
+    Mirrors sections 1-4 and 8 of notebooks/merge_movielens_imdb.ipynb. The merges are
     validated, so a duplicate key raises instead of multiplying rows.
     """
     import pandas as pd
@@ -390,7 +392,7 @@ def build_movie_features(data_dir: Path) -> Path:
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Download MovieLens 32M and IMDb data and build movie_features.csv.",
-        epilog="Example: python setup_data.py --only imdb --force",
+        epilog="Example: python -m movie_recommender.data.setup_data --only imdb --force",
     )
     parser.add_argument("--data-dir", type=Path, default=DEFAULT_DATA_DIR,
                         help=f"where to put the data (default: {DEFAULT_DATA_DIR})")
